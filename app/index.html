@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mat ready</title>
+<meta name="description" content="Twelve weeks of training. Every session leaves its mark on the bell.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#d9dcdd">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mat ready">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="apple-touch-icon" href="./icons/icon-180.png">
+<link rel="icon" href="./icons/icon-192.png" type="image/png">
+<link rel="stylesheet" href="./style.css">
+<!-- The typeface never holds the page up: with a bad signal the phone's own type is used until it comes -->
+<link rel="stylesheet" href="./fonts.css" media="print" onload="this.media='all'">
+</head>
+<body data-room="day">
+<div id="app"><p class="wait">Mat ready</p></div>
+<noscript>This app needs JavaScript.</noscript>
+<script type="module">
+/* Opens the app. ?demo=1 opens it on a made-up record that lives in memory only (see README.md for the rest of the address). */
+const root = document.getElementById('app'), q = new URLSearchParams(location.search);
+try {
+  // Loaded in here, so a file that fails to arrive says so. As a plain import the page would sit there for ever.
+  if (q.get('demo') === '1') window.__app = await (await import('./demo.js')).startDemo(root, q);
+  else {
+    const [{ startApp, loadFiles }, { createShell }] = await Promise.all([import('./app.js'), import('../core/shell/shell.js')]);
+    const app = await startApp({ root, files: await loadFiles(), shell: createShell({ worker: './sw.js' }), mute: q.get('mute') === '1' });
+    if (app.join.problems.length) console.warn('The plan has faults', app.join.problems);
+  }
+  try { sessionStorage.removeItem('matready.tries'); } catch { /* private */ }
+} catch (e) {
+  console.error(e);
+  // One dropped file on a bad signal stops the whole page, and only a reload can ask for it again. Three goes, then say so.
+  let tries = 9; try { tries = +sessionStorage.getItem('matready.tries') || 0; sessionStorage.setItem('matready.tries', tries + 1); } catch { /* private: no second go */ }
+  if (tries < 3 && /import|fetch|load/i.test(e.message)) setTimeout(() => location.reload(), 400 * (tries + 1));
+  root.textContent = 'The app could not start: ' + e.message + ' Your record has not been touched.';
+  root.className = 'wait';
+  const again = document.createElement('button'); again.textContent = 'Try again'; again.style.marginTop = '16px'; again.onclick = () => location.reload(); root.append(again);
+}
+</script>
+</body>
+</html>

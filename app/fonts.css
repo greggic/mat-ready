@@ -1,0 +1,5 @@
+/* The one typeface, and the only place in the app that asks for it (sw.js repeats the address so it can be saved for no signal; make-site.py
+   checks the two are the same). To keep the font in the folder instead: put the file in app/fonts/, replace the line below with an
+   @font-face rule for "Roboto Flex" with font-weight:100 1000 and font-stretch:25% 151%, add the file to sw.js, and empty its fontCss.
+   index.html loads this sheet without waiting for it. Until it arrives, or if it never does, the phone's own condensed type is used. */
+@import url("https://fonts.googleapis.com/css2?family=Roboto+Flex:opsz,wdth,wght,YOPQ@8..144,25..151,100..1000,25..135&display=swap");
