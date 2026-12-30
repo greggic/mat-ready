@@ -146,7 +146,7 @@ const cleanMove = m => { // keep what can be read; a bad field falls back to the
     if (['start', 'sets', 'lo', 'hi', 'jump', 'step', 'over', 'startV'].includes(k)) { const n = num(x, 0, 1000); if (n || (n === 0 && k === 'startV')) o[k] = n; }
     else if (k === 'ladder') { if (Array.isArray(x)) o.ladder = x.filter(y => typeof y === 'string' && y); }
     else if (['name', 'unit'].includes(k)) { if (typeof x === 'string' && x) o[k] = x; }
-    else if (['body', 'dumbbell'].includes(k)) o[k] = x === true;
+    else if (['body', 'dumbbell', 'once'].includes(k)) o[k] = x === true;   // once: one good session earns the next step, not two
   }
   return o;
 };
@@ -441,9 +441,10 @@ export function nextLoad(state, id, date, { mayGoUp = true } = {}) {
   const beaten = nailed(a) && a.last >= m.hi + over;
   // One hard move can make the whole session feel like a 9, so three full marks running count even then. A 10 never does.
   const thrice = [a, b, c].every(r => top(r) && r.effort < 10);
-  if (beaten || (nailed(a) && nailed(b)) || thrice) {
+  const once = m.once && nailed(a);
+  if (beaten || once || (nailed(a) && nailed(b)) || thrice) {
     if (!mayGoUp) return { ...out('same', kg, v, Math.min(low, m.hi), 'You have earned the next step, but it waits for a day when you feel good.', ['judgement']), earned: true };
-    const earned = beaten ? `${m.hi} ${unit} on every set and ${a.last} on the last` : `${m.hi} ${unit} on every set ${nailed(a) && nailed(b) ? 'twice' : 'three times'}`;
+    const earned = beaten ? `${m.hi} ${unit} on every set and ${a.last} on the last` : `${m.hi} ${unit} on every set ${nailed(a) && nailed(b) ? 'twice' : once ? 'last time' : 'three times'}`;
     if (!m.body) {
       const near = [...sizes].reverse().find(s => s > kg && (s - kg) / kg <= m.jump + 1e-9);
       if (near) return out('up', near, 0, floor(near), `${earned}, so go up to ${kgText(near)} and drop back to ${floor(near)}.`, ['acsm2009', 'judgement']);

@@ -115,10 +115,11 @@ export function createJoin({ plan, strength, engineMoves, store, coach = Coach }
   const nearest = (list, kg) => { let i = 0; list.forEach((l, n) => { if (kgOf(l) <= kg + 0.05) i = n; }); return i; };
 
   /* The coach's numbers, taken from the plan's own ranges, so the two ask for the same reps. No ladder of slower versions: the plan
-     says weight first. A pair of dumbbells is looked up in a kit that holds only pairs (see coachFor). */
+     says weight first. once: the plan says one good session at the top of the range is enough. Get-ups and carries have no range to
+     climb, so finishing one proves little, and they still take two. A pair of dumbbells is looked up in a kit that holds only pairs (see coachFor). */
   const coachMoves = Object.fromEntries([...Object.entries(plan.progression.ranges || {}), ['carry', plan.progression.holds?.carry]].filter(([id, r]) => r && plan.moves[id]).map(([id, [lo, hi]]) => {
-    const m = plan.moves[id], body = m.pattern === 'push' && !m.defaultKg && !m.defaultLb, big = ['squat', 'hinge', 'get-up'].includes(m.pattern);
-    return [id, { name: m.name, start: kgOf(loadOf({ kg: m.defaultKg, lb: m.defaultLb })), sets: 2, lo, hi, jump: big ? 0.34 : 0.26, body, dumbbell: oneArm.has(id), ladder: body ? ['as written'] : [], startV: 0, ...(id === 'carry' ? { unit: 'sec', step: 5 } : {}) }];
+    const m = plan.moves[id], body = m.pattern === 'push' && !m.defaultKg && !m.defaultLb, big = ['squat', 'hinge', 'get-up'].includes(m.pattern), once = !body && hi > lo;
+    return [id, { name: m.name, start: kgOf(loadOf({ kg: m.defaultKg, lb: m.defaultLb })), sets: 2, lo, hi, once, jump: big ? 0.34 : 0.26, body, dumbbell: oneArm.has(id), ladder: body ? ['as written'] : [], startV: 0, ...(id === 'carry' ? { unit: 'sec', step: 5 } : {}) }];
   }));
 
   const coachId = s => s.strength ? 'strength-' + s.strength.toLowerCase() : Object.keys(NEXT).find(k => NEXT[k] === s.day) || 'day-' + s.day;
