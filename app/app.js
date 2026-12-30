@@ -11,6 +11,7 @@
       draw() picks. Everything else is asleep.
    3. The app never talks. core/voice.js can, and is given nothing to talk with: only its bells, its count of three and its knocks are used. */
 
+import { kitFor, focusFor } from './brief.js';
 import { createEngine, createStore, attach, dayKey, addDays, shareExport, importFile, readOriginal } from '../core/engine.js';
 import { createCoach, viewOf } from '../core/voice.js';
 import { CHECKIN, FLAGS } from '../core/coach.js';
@@ -189,12 +190,13 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   const doneOn = day => store.sessions({ done: true }).filter(e => e.day === day);
   /* On a lifting day effort is counted in reps left: 8 is two, 7 three, 6 four. "Very hard" would send him to his last rep. */
   const effortWords = (n, type) => !n ? '' : type === 'strength' && n >= 6 && n <= 8 ? `Effort ${n} of 10: stop with ${10 - n} good reps left.` : `Effort ${n} of 10, ${HARD[n]}.`;
+  const isPlain = d => d.version === 'full' && !/still to do|easier week/i.test(d.why);      // an ordinary day: the coach has nothing particular to say
   function home() {
     const d = join.day(date, { atMost }), w = join.week(date), logged = doneOn(date), can = !!d.segments, s = d.session;
     const lowDay = !can && !logged.length && !d.over && s && !d.state.hold && join.checkin(date)?.flag === 'none';
     const name = logged.length ? 'Done for today' : can ? s.name : d.over ? 'All twelve weeks done' : d.classToday ? 'Class today' : d.state.hold || lowDay ? 'Rest today' : 'Day off';
     /* The plan's own line about the day, unless the coach has something particular to say */
-    const plain = d.version === 'full' && !/still to do|easier week/i.test(d.why), why = logged.length ? `${logged.map(e => e.name).join(' and ')}. ${d.why}` : plain ? s.why : d.why;
+    const plain = isPlain(d), why = logged.length ? `${logged.map(e => e.name).join(' and ')}. ${d.why}` : plain ? s.why : d.why;
     const small = [];
     if (!logged.length && !d.over) {
       if (d.version === 'full') small.push(button('Easier version', () => { atMost = 'eased'; show(); }));
@@ -209,7 +211,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
       body: [notices(d), h('p', { class: 'when' }, d.over ? dateText(date) : `${dateText(date)}. Week ${d.pos.week + 1} of ${join.weeks}`), title(name, { class: name.length > 20 ? 'long' : null }),
         can && h('p', { id: 'version', class: 'meta' }, d.version !== 'full' && !d.planEasy && `${VERSION[d.version]}. `, h('b', {}, `${d.minutes} minutes`), `. ${effortWords(d.effort, d.session?.type)}`),
         h('p', { id: 'why' }, d.over && !logged.length ? 'You have done the plan. Every mark is on your bells.' : why, moved(w) && !d.over && [' ', button('Why the week moved', () => { const p = root.querySelector('.dayline'); p.classList.remove('auto'); p.scrollIntoView({ block: 'nearest' }); }, { class: 'move why' })]), !can && d.notes.map(n => h('p', {}, n)), d.classToday && !logged.length && classForm(), !d.over && week(w), small.length > 0 && h('div', { class: 'small' }, small)],
-      foot: can ? [button('What’s in it', () => go('session'), { class: 'side' }), startButton(d)] : [button(mine ? 'See your mark' : 'Your bells', () => { go('bells'); if (mine) pick(mine.id); }, { class: 'side wide' })],
+      foot: can ? [button('Get ready', () => go('session'), { class: 'main', disabled: !canStart(), onpointerdown: () => bell?.heat(.55), onpointerleave: () => { if (screen === 'home') bell?.heat(0); } })] : [button(mine ? 'See your mark' : 'Your bells', () => { go('bells'); if (mine) pick(mine.id); }, { class: 'side wide' })],
     });
   }
   /* The coach's line and the week shown can disagree. What is shown is what he will be given, so then the line is left out */
@@ -233,10 +235,12 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   function sessionScreen() {
     const d = join.day(date, { atMost }); if (!d.segments) { screen = 'home'; return home(); }
     const groups = []; for (const s of d.segments) { const g = groups[groups.length - 1]; g && g.name === s.block && !s.items ? g.list.push(s) : groups.push({ name: s.block, list: [s] }); }
-    const step = s => h('li', {}, h('span', { class: 'time' }, clockText(s.seconds)), h('div', {}, s.move ? moveButton(s.move) : h('span', { class: 'move' }, s.kind === 'rest' ? 'Rest' : s.block), s.text && h('p', {}, s.text)));
+    const focus = focusFor(d), step = s => h('li', {}, h('span', { class: 'time' }, clockText(s.seconds)), h('div', {}, s.move ? moveButton(s.move) : h('span', { class: 'move' }, s.kind === 'rest' ? 'Rest' : s.block), s.text && h('p', {}, s.text)));
     return page('session', {
       bellSpace: false, top: [backTo(), tag()],
-      body: [h('p', { class: 'when' }, `${VERSION[d.version]}, ${d.minutes} minutes. ${effortWords(d.effort, d.session?.type)}`), title(d.session.name), h('p', { id: 'why' }, d.why), d.notes.map(n => h('p', {}, n)),
+      body: [h('p', { class: 'when' }, `${VERSION[d.version]}, ${d.minutes} minutes. ${effortWords(d.effort, d.session?.type)}`), title(d.session.name), h('div', { class: 'brief' }, h('section', { class: 'focus' }, h('h2', {}, 'Today’s focus'), h('b', {}, focus.what), h('p', {}, focus.think)),
+        h('section', {}, h('h2', {}, 'What you need'), h('ul', { class: 'kit' }, kitFor(d.segments, plan.moves).map(k => h('li', {}, k))))),
+        !isPlain(d) && h('p', { id: 'why' }, d.why), d.notes.map(n => h('p', {}, n)),
         d.weights.length > 0 && [h('h2', {}, 'Your weights'), h('ul', { class: 'weights' }, d.weights.map(weightLine))],
         d.alt && [h('h2', {}, 'Machine'), h('div', { class: 'opts n3 alone' }, d.alt.slice().sort().map(a => h('label', {}, h('input', { type: 'radio', name: 'machine', value: a, checked: a === d.alt[0], onchange: () => { store.set('machine', a); show(); } }), h('span', {}, join.name(a)))))],
         d.tests.length > 0 && [h('h2', {}, 'Tests today'), h('ul', { class: 'plainlist' }, d.tests.map(t => h('li', {}, h('b', {}, t.name), '. ' + t.how)))],
