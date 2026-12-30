@@ -1,37 +1,37 @@
 /*
-  What the wall should say, worked out from core/engine.js state(). Pure: no page, no clock of its own, nothing saved.
+  What the workout screen should show and say, worked out from core/engine.js state(). Pure: no page, no clock of its own, nothing saved.
 
-    const scene = sceneFrom(engine.state(), { name: join.name, plan, lead: lead(...), drawing: join.drawing(state.move), reduced });
-    wall.show(scene);
+    const scene = sceneFrom(engine.state(), { name: join.name, plan, lead: lead(...), draw: join.drawing, reduced });
+    view.show(scene);      // follow.js
 
   extra, all optional
     name      a function, id -> 'Goblet squat', or the name itself. Without it, plan.moves is used
     plan      plan.json, for names
     lead      facts.lead(): { words: '0:21 ahead of last week' }. Only shown on a circuit
-    drawing   join.drawing(move): { move: null } means there is nothing to teach with, { standIn: true } is said on screen
-    teach     false: never show the figure. A number: for how many seconds. Left out: 8, or one whole rep of the move if that takes longer
+    draw      a function, id -> join.drawing(id): { move: null } means there is no drawing of it, { standIn: true } is said on screen
     rested    true when he has told the app his reps are done: the rest of the time then shows as a rest
     reduced   true: no breathing in and out
 
   The scene, as in BUILD.md, and a little more
-    mode, lines, detail, load, side, clock, clockMeans, lastTen, heat, round { now, of, label }, next { lines, amount, detail, load, tag }, teach, breath, note
-    names     every sensible way to break the move across lines: [['BULGARIAN SPLIT SQUAT'], ['BULGARIAN', 'SPLIT SQUAT'], ...]. The wall picks what reads biggest
+    mode, lines, detail, load, side, clock, clockMeans, lastTen, heat, round { now, of, label }, next { lines, amount, detail, load, tag, move }, figure, breath, note
+    names     every sensible way to break the move across lines: [['BULGARIAN SPLIT SQUAT'], ['BULGARIAN', 'SPLIT SQUAT'], ...]. The screen picks what reads biggest
     amount    the detail, side and load as separate big pieces, most important first: [{ role: 'reps', t: '8 REPS' }, { role: 'each', t: 'EACH SIDE' }, { role: 'load', t: '16KG' }]
     clockTag  the words beside the clock, always there, so the number is never bare
     id        changes when the step, the side or the round does. The same id means the same screen with a newer clock
-    key       which step this is. next.key is the key the next one will have, so the wall can let it grow into place
+    key       which step this is. next.key is the key the next one will have, so two scenes can be told apart
     move      the move's id, or null when he is not doing one
     p         how far through this step, 0 to 1. The clock grows with it
     showNext  'big' | 'strip' | null. A set with work in it always has the strip, so he can fetch the next bell in time
-    teachFrom how many seconds of the picture have gone, so it can carry on after a pause.   mirror   true: he is on his left side, and the drawings are right-handed
+    figure    who to show moving, or null: { id, from, mirror, standIn, ahead, then }. The move he is doing, for as long as he does it. Resting or setting up, the one
+              that comes next (ahead: true). from: how many seconds of it have gone. mirror: his left side, or his other side, as the drawings are right-handed
     next.then true when only the effort changes: the words are then THEN HARD, or THEN EASY
-    lead      words, or null.   standIn   true if the picture is only the nearest one
+    lead      words, or null
     was       when paused: the scene underneath
 
   Every word in the plan's text ends up in one of these, and nothing is cut short. One thing is dropped: the choice of machine, which he has made by then.
 */
 
-export const TEACH = 8, IN = 4, BREATH = 10;     // seconds: the figure, breathing in, and one whole breath
+export const IN = 4, BREATH = 10;     // seconds: breathing in, and one whole breath
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 export const mmss = s => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const sum = a => a.reduce((x, y) => x + y, 0), up = s => s.toUpperCase().replace(/'/g, '’'), cap = s => s.charAt(0).toUpperCase() + s.slice(1);
@@ -113,7 +113,7 @@ export function readStep(x, { short = true } = {}) {
   return r;
 }
 const amountOf = r => [r.side && { role: 'side', t: r.side }, r.reps && { role: 'reps', t: r.reps }, r.each && { role: 'each', t: r.each }, r.load && { role: 'load', t: r.load }, r.words && { role: 'words', t: r.words }].filter(Boolean);
-/* once the wall says which side he is on, 'each side' has nothing left to say */
+/* once the screen says which side he is on, 'each side' has nothing left to say */
 const sided = (t, a) => [{ role: 'side', t }, ...a.filter(x => x.role !== 'side' && x.role !== 'each')];
 const detailOf = a => a.filter(x => ['reps', 'each', 'words', 'breath'].includes(x.role)).map(x => x.t).join(' ') || '';
 
@@ -138,8 +138,8 @@ function nextOf(x, nameOf, tag, key, now) {
   if (!x) return null;
   const item = x.items ? x.items[0] : x, r = readStep(item, { short: item.move !== 'ready' }), names = breakName(item.move ? nameOf(item.move) : x.kind === 'rest' ? 'Rest' : x.block || 'Next');
   /* The same machine, harder or easier: the change is the news, not the name of the machine again */
-  if (now?.move && now.words && !x.items && x.move === now.move && r.words && r.words !== now.words && !r.reps) { const n = breakName('Then ' + r.words); return { names: n, lines: n[n.length - 1], amount: [], detail: '', load: null, kind: x.kind || 'work', tag: '', key, then: true }; }
-  const amount = amountOf(r); return { names, lines: names[Math.min(1, names.length - 1)], amount, detail: detailOf(amount), load: r.load, kind: x.kind || 'work', tag, key };
+  if (now?.move && now.words && !x.items && x.move === now.move && r.words && r.words !== now.words && !r.reps) { const n = breakName('Then ' + r.words); return { names: n, lines: n[n.length - 1], amount: [], detail: '', load: null, kind: x.kind || 'work', tag: '', key, move: x.move, side: sideOf(item), then: true }; }
+  const amount = amountOf(r); return { names, lines: names[Math.min(1, names.length - 1)], amount, detail: detailOf(amount), load: r.load, kind: x.kind || 'work', tag, key, move: item.move ?? null, side: sideOf(item) };
 }
 
 /* the same key from strip to screen, so that what was next grows into what is now */
@@ -149,10 +149,14 @@ const keyOf = (i, c) => `${i}.${c ? c.rounds : 0}.${c ? c.item : 0}`;
 export function sceneFrom(s, extra = {}) {
   if (!s?.segment) return null;
   const nameOf = namer(extra), segs = s.segments || [s.segment], g = s.segment, c = s.circuit;
-  const base = { mode: 'work', id: '', key: '', move: s.move ?? null, names: [], lines: [], amount: [], detail: '', load: null, side: null, clock: '', clockMeans: 'left', clockTag: 'left', lastTen: false, heat: 0, p: 0, round: null, next: null, showNext: null, teach: null, teachFrom: 0, mirror: false, standIn: false, breath: null, lead: null, note: '', was: null };
+  const base = { mode: 'work', id: '', key: '', move: s.move ?? null, names: [], lines: [], amount: [], detail: '', load: null, side: null, clock: '', clockMeans: 'left', clockTag: 'left', lastTen: false, heat: 0, p: 0, round: null, next: null, showNext: null, figure: null, breath: null, lead: null, note: '', was: null };
   const put = o => { const out = { ...base, ...o }; out.clockTag = cap(out.clockTag); out.lines = out.lines.length ? out.lines : out.names[Math.min(out.names.length - 1, 2)] || []; out.detail = detailOf(out.amount); out.load = out.amount.find(a => a.role === 'load')?.t ?? null; out.side = out.amount.find(a => a.role === 'side')?.t ?? null; return out; };
 
-  if (s.status === 'ready') return put({ mode: 'ready', id: 'ready', move: null, key: 'ready', names: breakName('Get ready'), clock: mmss(s.total), clockTag: 'in all', next: nextOf(g, nameOf, 'First', keyOf(0)), showNext: 'big' });
+  const figureOf = (id, side, from = 0, ahead = false) => { const d = id && id !== 'ready' ? extra.draw ? extra.draw(id) : { move: {} } : null; return d?.move ? { id, from, mirror: side === 'left', standIn: !!d.standIn, ahead } : null; };
+  /* Setting up and walking have no drawing, so look past them to the move they are for. then: its name, as it is not what comes straight after */
+  const coming = (from = s.index + 1) => { for (let i = from; i < segs.length; i++) { const y = segs[i].items ? segs[i].items[0] : segs[i]; if (!y.move || y.move === 'ready' || y.move === 'walk') continue; const f = figureOf(y.move, sideOf(y), 0, true); return f && { ...f, then: i > from ? nameOf(y.move) : null }; } return null; };
+
+  if (s.status === 'ready') { const next = nextOf(g, nameOf, 'First', keyOf(0)); return put({ mode: 'ready', id: 'ready', move: null, key: 'ready', names: breakName('Get ready'), clock: mmss(s.total), clockTag: 'in all', next, figure: coming(0), showNext: 'big' }); }
   if (s.status === 'finished' || s.status === 'ended') return put({ mode: 'ready', id: 'done', key: 'done', move: null, names: [['DONE']], heat: 1, p: 1 });
 
   const len = g.seconds, el = len == null || s.leftMs == null ? s.elapsed || 0 : len - s.leftMs / 1000, left = len == null ? null : Math.max(0, Math.ceil(len - el - 1e-6)), p = len ? clamp(el / len) : 0;
@@ -166,21 +170,19 @@ export function sceneFrom(s, extra = {}) {
   const nextSeg = nextOf(s.next, nameOf, s.next?.items ? `Next: ${s.next.block || 'rounds'}` : 'Next', keyOf(s.index + 1), c ? null : { move: item.move, words: r.words });
   if (item.move === 'ready') r.note = [r.note, kitFor(segs, s.index, nameOf)].filter(Boolean).join(' ');
 
-  /* The figure: the first time this move comes up today, and again for the other side. For its first few seconds, or one whole rep of a slow move */
-  const long = typeof extra.teach === 'number' ? extra.teach : Math.max(TEACH, extra.drawing?.move?.s || 0), side = sideOf(item), since = c ? c.itemElapsed : el;
-  const seen = item.move && (segs.slice(0, s.index).some(x => (x.items || [x]).some(y => y.move === item.move && sideOf(y) === side)) || (c && (c.rounds > 0 || c.items.slice(0, c.item).some(y => y.move === item.move))));
-  const teach = item.move && !['ready', 'walk'].includes(item.move) && g.kind !== 'rest' && extra.teach !== false && extra.drawing?.move !== null && !seen && since < long && (left == null || left > 10) ? item.move : null;
-  const live = { key: keyOf(s.index, c), move: item.move ?? null, names, amount: amountOf(r), note: r.note, round: r.round, heat, p, teach, teachFrom: since, mirror: side === 'left', standIn: !!(teach && extra.drawing?.standIn), breath, next: nextSeg };
+  const side = sideOf(item), since = c ? c.itemElapsed : el, own = figureOf(item.move, side, since);
+  const live = { key: keyOf(s.index, c), move: item.move ?? null, names, amount: amountOf(r), note: r.note, round: r.round, heat, p, figure: own || coming(), breath, next: nextSeg };
+  const other = own && { ...own, mirror: true };      // his other side
   let out;
 
   if (c) {
     const capped = c.target != null, soon = left != null && left <= 10, lastItem = c.item === c.items.length - 1, lastRound = capped && c.rounds + 1 >= c.target, over = lastItem && lastRound;
     const one = c.target === 1, half = item.sides === 2 && item.seconds ? (c.itemElapsed < item.seconds ? 'FIRST SIDE' : c.itemElapsed < item.seconds * 2 ? 'OTHER SIDE' : null) : null;
     out = put({
-      ...live, mode: 'circuit', id: `${s.index}.${c.rounds}.${c.item}.${half || ''}`, amount: half ? sided(half, live.amount) : live.amount,
+      ...live, mode: 'circuit', id: `${s.index}.${c.rounds}.${c.item}.${half || ''}`, amount: half ? sided(half, live.amount) : live.amount, figure: half === 'OTHER SIDE' ? other : live.figure,
       clock: soon ? String(left) : capped || left == null ? mmss(Math.floor(el)) : mmss(left), clockMeans: soon || !(capped || left == null) ? 'left' : 'so far', clockTag: soon ? 'seconds left' : capped || left == null ? 'so far' : 'left', lastTen: soon,
       round: one ? { now: c.item + 1, of: c.items.length, label: 'Move' } : { now: c.rounds + 1, of: c.target, label: 'Round' },
-      next: over ? nextSeg && { ...nextSeg, tag: 'Then' } : nextOf(c.nextItem, nameOf, lastItem ? 'Next round' : 'Next', `${s.index}.${c.rounds + (lastItem ? 1 : 0)}.${lastItem ? 0 : c.item + 1}`), showNext: 'strip', lead: (!teach && extra.lead?.words) || null,
+      next: over ? nextSeg && { ...nextSeg, tag: 'Then' } : nextOf(c.nextItem, nameOf, lastItem ? 'Next round' : 'Next', `${s.index}.${c.rounds + (lastItem ? 1 : 0)}.${lastItem ? 0 : c.item + 1}`), showNext: 'strip', lead: extra.lead?.words || null,
     });
   } else {
     /* Timed steps that have parts: holds, sides, a stretch that swaps halfway. The clock always counts the part he is in */
@@ -204,26 +206,17 @@ export function sceneFrom(s, extra = {}) {
     let amount = lookUp || (part?.words ? [{ role: 'words', t: part.words }] : part?.side ? sided(part.side, live.amount) : live.amount);
     if (part?.words && r.words) { live.note = [cap(r.words.toLowerCase()) + '.', r.note].filter(Boolean).join(' '); }
     if (breath) amount = [{ role: 'breath', t: 'BREATHE ' + breath }, ...amount];
-    const doing = start === 'work' || start === 'hold'; if (r.thenRest && !resting && !soon && !teach && start === 'work') amount = [...amount, { role: 'then', t: 'THEN REST' }];
+    if (r.thenRest && !resting && !soon && start === 'work') amount = [...amount, { role: 'then', t: 'THEN REST' }];
     out = put({
-      ...live, mode: start, id: `${s.index}.${part?.k || ''}${resting ? 'r' : ''}`, amount,
+      ...live, mode: start, id: `${s.index}.${part?.k || ''}${resting ? 'r' : ''}`, amount, figure: start === 'rest' ? coming() : part?.swap || part?.side === 'OTHER SIDE' ? other : live.figure,
       clock: soon ? String(left) : part?.from != null || left == null ? mmss(Math.floor(el)) : mmss(holdLeft != null && !resting ? holdLeft : left), clockMeans: part?.from != null || left == null ? 'so far' : 'left',
       clockTag: soon ? 'seconds left' : left == null ? 'so far' : part && !resting ? part.tag : r.thenRest && !resting && start === 'work' ? 'left, with rest' : 'left',
-      lastTen: soon, showNext: !nextSeg ? null : start === 'rest' ? 'big' : soon || (doing && !teach) || (cool && left <= 12) ? 'strip' : null, next: nextSeg,
+      lastTen: soon, showNext: !nextSeg ? null : start === 'rest' ? 'big' : 'strip', next: nextSeg,
     });
     if (part?.swap) out = put({ ...out, names: [['SWAP SIDES'], ['SWAP', 'SIDES']], lines: ['SWAP', 'SIDES'], amount: live.amount.filter(a => a.role === 'load'), move: null, note: '' });
     if (part?.count) out = put({ ...out, names: [['COUNT YOUR PULSE'], ['COUNT', 'YOUR PULSE'], ['COUNT', 'YOUR', 'PULSE']], lines: ['COUNT', 'YOUR PULSE'], amount: [], note: '', move: null, clock: String(left), lastTen: false });
-    if (resting) out = put({ ...out, mode: 'rest', names: [['REST']], lines: ['REST'], amount: extra.reduced ? [] : [{ role: 'breath', t: 'BREATHE ' + (el % BREATH < IN ? 'IN' : 'OUT') }], breath: extra.reduced ? null : el % BREATH < IN ? 'IN' : 'OUT', move: null, note: '', teach: null, showNext: nextSeg ? 'big' : null, heat: 1 - p });
+    if (resting) out = put({ ...out, mode: 'rest', names: [['REST']], lines: ['REST'], amount: extra.reduced ? [] : [{ role: 'breath', t: 'BREATHE ' + (el % BREATH < IN ? 'IN' : 'OUT') }], breath: extra.reduced ? null : el % BREATH < IN ? 'IN' : 'OUT', move: null, note: '', figure: coming(), showNext: nextSeg ? 'big' : null, heat: 1 - p });
   }
-  if (s.status === 'paused') return put({ mode: 'paused', id: 'paused', key: 'paused', move: null, names: [['PAUSED']], lines: ['PAUSED'], clock: /^\d+$/.test(out.clock) ? mmss(+out.clock) : out.clock, clockMeans: out.clockMeans, clockTag: out.clockMeans, heat: 0, p: out.p, was: out });
+  if (s.status === 'paused') return put({ mode: 'paused', id: 'paused', key: 'paused', move: null, names: [['PAUSED']], lines: ['PAUSED'], clock: /^\d+$/.test(out.clock) ? mmss(+out.clock) : out.clock, clockMeans: out.clockMeans, clockTag: out.clockMeans, heat: 0, p: out.p, figure: out.figure, was: out });
   return out;
-}
-
-/** The scene as one plain sentence, for a screen reader or a caption. */
-export function sceneInWords(x) {
-  if (!x) return '';
-  const low = t => cap(t.toLowerCase()).replace(/(\d)kg/gi, '$1 kilos'), name = o => low((o.names?.[0] || o.lines).join(' '));
-  if (x.mode === 'paused') return `Paused. ${x.was ? sceneInWords({ ...x.was, showNext: null, note: '' }) : ''}`.trim();
-  const round = x.round ? `${x.round.label} ${x.round.now}${x.round.of ? ` of ${x.round.of}` : ''}` : '';
-  return [name(x), x.amount.filter(a => a.role !== 'breath').map((a, i) => i ? a.t.toLowerCase().replace(/(\d)kg/g, '$1 kilos') : low(a.t)).join(', '), round, x.note.replace(/\.$/, ''), x.showNext && x.next ? `${x.next.tag ? x.next.tag + ': ' : ''}${[name(x.next).toLowerCase(), ...x.next.amount.map(a => a.t.toLowerCase())].join(', ')}` : ''].filter(Boolean).map(t => /[?!.]$/.test(t) ? t : t + '.').join(' ');
 }

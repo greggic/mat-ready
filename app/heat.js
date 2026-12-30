@@ -1,5 +1,5 @@
 /*
-  The colours of iron, cold to hot. Pure: no page, no clock, no state. The wall, the bell and the buttons all use these.
+  The colours of iron, cold to hot. Pure: no page, no clock, no state. The workout, the bell and the buttons all use these.
 
     heatColour(0..1)   -> '#rrggbb'. 0 cold dark iron, .3 dull red, .45 cherry, .62 red-orange, .8 orange, 1 yellow heat
     textOn(hex)        -> an ink that reads on it, always at least 4.5 to 1. Warm near-black or cream, pure black or white only where those fall short

@@ -1,10 +1,10 @@
-/* figure.js: one big figure that shows how a move goes, standing straight on the wall's flat colour.
+/* figure.js: one big figure that shows how a move goes, standing straight on the screen's flat colour.
 
    const figure = await createFigure({ files: { strength, engineMoves }, reduced });   // the two move files, already read
    figure.mount(el); figure.show('goblet', { back: '#c8432a', effort: .5 }); figure.frame(nowMs); figure.hide(); figure.destroy();
 
-   The canvas is see-through: only the man, his kit and his shadow are drawn, so the wall behind is the wall itself and can never show
-   an edge. `back` is the wall's colour, used to choose clothes, kit and shadow that stand out on it.
+   The canvas is see-through: only the man, his kit and his shadow are drawn, so what is behind is the screen itself and can never show
+   an edge. `back` is the screen's colour, used to choose clothes, kit and shadow that stand out on it.
    It never throws for want of graphics: without WebGL2, or while the context is lost, the flat drawing from core/app-bare/draw.js stands in.
    Taken from craft/figure-mesh, which came out ahead of the other two (reasons in figure.demo.html). No libraries, no downloads.
    Units are the move files' own: y is up, the floor is 0, he faces +x and his right (near) side is +z. */
@@ -406,7 +406,7 @@ function createStage(canvas) {
 }
 
 /* ---------- the figure ---------- */
-export async function createFigure({ files = {}, reduced = false, flat = false } = {}) {
+export async function createFigure({ files = {}, reduced = false, flat = false, onWake = null } = {}) {
   const library = new Map([...(files.strength?.moves || []), ...(files.engineMoves?.moves || [])].map(m => [m.id, m]));
   for (const [id, make] of Object.entries(OWN)) if (!library.has(id)) { const m = make(library); if (m) library.set(id, m); }
   const find = id => { const key = SAME[id] || BORROW[id] || id; return library.get(library.has(id) ? id : key) || null };
@@ -415,7 +415,7 @@ export async function createFigure({ files = {}, reduced = false, flat = false }
   let cv = null, svg = null, el = null, stage = null, lost = false, broken = flat, tries = 0, dead = false, ro = null;
   let move = null, id = null, colours = null, effort = .5, start = null, from = 0, last = -1e9, real = 0, late = 0, scale = 1, held = -1, times = [], dirty = false, W = 0, H = 0, shown = '', cost = 0, drawn = 0;
 
-  function begin() { if (!CACHE || broken || dead || stage) return; try { cv ||= canvas(); if (el && cv.parentNode !== el) el.append(cv); stage = createStage(cv); if (!stage) broken = true; else if (move) { stage.setMove(solid(move)); stage.look(viewOf(move), colours) } } catch (e) { stage = null; if (!cv.getContext('webgl2')?.isContextLost()) { broken = true; console.warn('The figure is drawn flat:', e.message) } } dirty = true }
+  function begin() { if (!CACHE || broken || dead || stage) return; try { cv ||= canvas(); if (el && cv.parentNode !== el) el.append(cv); stage = createStage(cv); if (!stage) broken = true; else if (move) { stage.setMove(solid(move)); stage.look(viewOf(move), colours) } } catch (e) { stage = null; if (!cv.getContext('webgl2')?.isContextLost()) { broken = true; console.warn('The figure is drawn flat:', e.message) } } dirty = true; onWake?.() }
   function measure() { if (!el) return; W = el.clientWidth; H = el.clientHeight; dirty = true }
   function swap(kind) { if (shown === kind) return; shown = kind; if (cv) cv.style.display = kind === 'solid' ? 'block' : 'none'; if (svg) svg.style.display = kind === 'flat' ? 'block' : 'none' }
   function drawFlat(t) { if (!svg) { svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', VIEW); svg.setAttribute('preserveAspectRatio', 'xMidYMax meet'); svg.setAttribute('role', 'img'); svg.style.cssText = 'display:none;width:100%;height:100%' } if (svg.parentNode !== el) el.append(svg);
@@ -447,6 +447,10 @@ export async function createFigure({ files = {}, reduced = false, flat = false }
       real = clock; last = now; paint(u, u); return true },
     /** Draw one exact moment of the move now, for tests and stills. */
     still(seconds) { if (move) paint(seconds, 0); return api },
+    /** True when what is on screen is out of date: he has just been sculpted, or the phone has given the graphics back */
+    stale: () => !!move && dirty,
+    /** Carry on from this many seconds into the move */
+    seek(seconds) { from = seconds; start = null; return api },
     resize: measure,
     stats: () => ({ kind: shown, move: id, cpuMs: cost, width: cv?.width || 0, height: cv?.height || 0, scale, drawn, sculptMs: CACHE?.ms || 0, slices: CACHE?.slices || 0, triangles: CACHE ? (CACHE.body.n + CACHE.hand.n * 2) / 3 : 0 }),
     get canvas() { return cv },

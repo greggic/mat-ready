@@ -1,5 +1,5 @@
 /* The app: check-in, home, what is in it, the workout, the finish, saved, your bells, settings. It decides nothing about training: core/app-bare/join.js
-   does the thinking, the engine keeps the clock and the record, and the bell, the wall and the figure do the drawing.
+   does the thinking, the engine keeps the clock and the record, and the bell and the figure do the drawing.
 
      startApp({ root, files, shell })                          the real thing
      now, storage, win, voice, look, still, reduced, demo      given by demo.js and test.html, so they can turn the clock themselves
@@ -7,16 +7,17 @@
    TWO THINGS TO KNOW BEFORE CHANGING IT
    1. A finished session goes into the record at once, marked open: true. Save writes the same entry again (same id, so it is replaced, never
       doubled) with the effort and corrections and without the mark. Until then the finished run is kept too, so a reload comes back to the finish.
-   2. Only one thing draws at a time: the bell on the pale and dark screens, the wall in a workout (which runs the figure itself for the first
-      seconds of a move), or the figure alone when he asks to see a move. draw() picks. Everything else is asleep. */
+   2. Only one thing draws at a time: the bell on the pale and dark screens, or the figure, in the workout and when he asks to see a move.
+      draw() picks. Everything else is asleep.
+   3. The app never talks. core/voice.js can, and is given nothing to talk with: only its bells, its count of three and its knocks are used. */
 
 import { createEngine, createStore, attach, dayKey, addDays, shareExport, importFile, readOriginal } from '../core/engine.js';
-import { createCoach, viewOf, LEVELS } from '../core/voice.js';
+import { createCoach, viewOf } from '../core/voice.js';
 import { CHECKIN, FLAGS } from '../core/coach.js';
 import { createJoin, loadWords, loadOf, kgOf } from '../core/app-bare/join.js';
 import { createBell, effortColour } from './bell.js';
 import { marksFor, markInWords, COLOUR_WORDS } from './marks.js';
-import { createWall } from './wall.js';
+import { createFollow } from './follow.js';
 import { sceneFrom, readStep } from './scene.js';
 import { createFigure } from './figure.js';
 import { heatColour, textOn, ROOMS } from './heat.js';
@@ -31,7 +32,10 @@ const hoursText = m => m < 60 ? `${m} minutes` : `${Math.floor(m / 60)} h${m % 6
 const some = (n, one, many = one + 's') => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
 const VERSION = { full: 'Full session', eased: 'Easier version', min: 'Ten minute version', rest: 'Rest' };
 const HARD = ['', 'very easy', 'very easy', 'easy', 'easy enough', 'steady', 'working', 'hard', 'very hard', 'nearly everything', 'everything you had'];
-const SOUND = { full: 'Voice on', few: 'Few words', sounds: 'Beeps only', silent: 'Sound off' };
+const SOUND = { sounds: 'Sound on', silent: 'Sound off' };
+const NOBODY = { ready: false, live: false, voices: [], rate: 1, volume: 0 };      // who does the talking
+/** The sounds, and no speech: no voice, and no lines to say */
+export const makeSounds = more => createCoach({ lines: {}, speaker: NOBODY, level: 'sounds', ...more });
 const READY = 5000;                                             // milliseconds between Start and the first step: time to put the phone down
 const POUR = .62, clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
@@ -62,17 +66,17 @@ export async function loadFiles(base = import.meta.url) {
   return { plan, strength, engineMoves };
 }
 
-const REAL = { bell: createBell, wall: createWall, figure: createFigure };
+const REAL = { bell: createBell, wall: createFollow, figure: createFigure };
 
 export async function startApp({ root, files, shell, now = () => Date.now(), storage, win = window, voice: givenVoice, look = REAL, still = false, mute = false, demo = false, reduced } = {}) {
   const store = createStore({ storage, now, ...(demo ? { key: 'matready-demo' } : {}) }), engine = createEngine({ now }), join = createJoin({ ...files, store }), plan = join.plan;
   /* When each move of a circuit was finished. Kept inside the session's own notes, so it is saved with the run and is still there after a reload.
      Asked for before attach(), or the copy kept on every change would be one move behind. */
   engine.on('change', () => { const s = engine.state(); if (s.circuit && (s.status === 'running' || s.status === 'paused')) s.meta.laps = noteLaps(s.meta.laps, s); });
-  const voice = givenVoice || await createCoach({ captions: true, ...(mute ? { storage: null, level: 'silent' } : {}) }), session = attach(engine, store, { win });
+  const voice = givenVoice || await makeSounds(mute ? { storage: null, level: 'silent' } : {}), session = attach(engine, store, { win });
   const page0 = win.document ?? document, away = () => page0.visibilityState === 'hidden';
   const calm = matchMedia('(prefers-reduced-motion: reduce)'), less = () => reduced ?? calm.matches, today = () => dayKey(now());
-  let screen = 'home', date = today(), atMost = 'full', skipped = null, begun = false, form = null, last = null, said = '', live = null, wall = null, after = [], ours = false;
+  let screen = 'home', date = today(), atMost = 'full', skipped = null, begun = false, form = null, last = null, live = null, wall = null, after = [], ours = false;
   let expired = null, confirmId = null, message = '', rested = null, readyAt = 0, moment = null, over = null, figure = null, showing = null, picked = null, onBell = null, likeKey = null, like = null, stage = null;
   let ending = null, tell = '', leaving = null, changedAt = 0, edit = null, fixOpen = false, deleted = [], stuck = false;
 
@@ -86,7 +90,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     const hide = !s.problem && s.saved; saving.textContent = words[s.problem] || (s.saved ? '' : 'Not saved yet.'); if (saving.hidden !== hide) { saving.hidden = hide; resized(); }
   };
   let cached = null; store.onStatus(() => { cached = null; warnSaving(); });
-  voice.onLine = l => { said = l?.text || ''; if (live) put(live.said, said); };
+  if (voice.level !== 'silent') voice.setLevel('sounds');      // a phone that still has the talking voice saved
   const themeTag = document.querySelector('meta[name=theme-color]'), theme = c => { if (themeTag && themeTag.content !== c) themeTag.content = c; };
   const tag = () => demo && h('span', { class: 'demo' }, 'Demo data');
 
@@ -128,7 +132,8 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     screen = to; message = ''; stuck = false; deleted = []; confirmId = null; picked = null; onBell = null; show(); main.focus({ preventScroll: true }); win.scrollTo?.(0, 0);
   }
   function show() {
-    closeMove(); if (wall) { wall.destroy(); wall = null; } live = null; if (screen !== 'finish') over = null;
+    /* counted: so the first GO follows the first count */
+    closeMove(); counted = screen === 'live' && main.dataset.screen === 'ready' ? live?.scene ?? null : null; if (wall) { wall.destroy(); wall = null; } live = null; if (screen !== 'finish') over = null;
     const forge = ROOM[screen] === 'forge'; document.body.dataset.room = forge ? 'forge' : 'day'; theme(forge ? ROOMS.forge.field : ROOMS.day.field);
     const was = main.dataset.screen, scrolled = was === screen ? main.querySelector('.body')?.scrollTop || 0 : 0; main.dataset.screen = screen; if (was !== screen) { changedAt = now(); edit = null; fixOpen = false; }
     main.replaceChildren(({ checkin, home, session: sessionScreen, pour: pourScreen, ready: liveScreen, live: liveScreen, finish: finishScreen, ended: endedScreen, saved: savedScreen, bells: bellsScreen, settings: settingsScreen }[screen])());
@@ -249,37 +254,46 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   }
   const safety = () => h('ul', { class: 'plainlist' }, plan.safety.map(s => h('li', {}, s)));
 
-  /* ---------- one move, done large ---------- */
+  /* ---------- how to do a move ---------- */
+  /** Form and posture, breathing, what goes wrong and when to stop: the same words in the workout and out of it */
+  function formTips(id) {
+    const d = drawing(id), m = d.move, line = (t, x) => x && h('p', {}, h('b', {}, t + ' '), x); if (!m) return [];
+    return [h('h2', {}, join.name(id)), d.standIn && h('p', {}, `Nearest drawing we have: ${m.name.toLowerCase()}.`),
+      h('ol', {}, (plan.moves[id]?.cues || m.cues || []).map(c => h('li', {}, c))), line('Breathe:', m.breathe), m.hard && h('p', {}, plan.safety[0]), line('Watch for:', m.mistake), line('Stop if:', m.stop && m.stop.replace(/^stop if (.)/i, (_, c) => c.toUpperCase())), line('Easier:', m.easier)];
+  }
   function openMove(id) {
-    const d = drawing(id), m = d.move, words = plan.moves[id]; if (!m) return; closeMove();
-    const back = heatColour(POUR), pic = h('div', { class: 'pic', style: `background:${back};color:${textOn(back)}` }), line = (t, x) => x && h('p', {}, h('b', {}, t + ' '), x), from = document.activeElement;
-    showing = h('div', { class: 'show', role: 'dialog', 'aria-modal': 'true', 'aria-label': join.name(id), onkeydown: e => { if (e.key === 'Escape') closeMove(); } }, pic, h('div', { class: 'words' }, tag(), h('h2', {}, join.name(id)), d.standIn && h('p', {}, `Nearest drawing we have: ${m.name.toLowerCase()}.`),
-      h('ol', {}, (words?.cues || m.cues || []).map(c => h('li', {}, c))), line('Breathe:', m.breathe), m.hard && h('p', {}, plan.safety[0]), line('Watch for:', m.mistake), line('Stop if:', m.stop && m.stop.replace(/^stop if (.)/i, (_, c) => c.toUpperCase())), line('Easier:', m.easier)), h('div', { class: 'foot' }, button('Close', closeMove, { class: 'main' })));
+    if (!drawing(id).move) return; closeMove();
+    const back = heatColour(POUR), pic = h('div', { class: 'pic', style: `background:${back};color:${textOn(back)}` }), from = document.activeElement;
+    showing = h('div', { class: 'show', role: 'dialog', 'aria-modal': 'true', 'aria-label': join.name(id), onkeydown: e => { if (e.key === 'Escape') closeMove(); } }, pic, h('div', { class: 'words' }, tag(), formTips(id)), h('div', { class: 'foot' }, button('Close', closeMove, { class: 'main' })));
     showing.from = from; showing.behind = main.firstChild; showing.behind.inert = true; main.append(showing); bell?.sleep(); if (figure) { figure.mount(pic); figure.show(id, { back, effort: .5 }); } showing.querySelector('.main').focus({ preventScroll: true }); poke();
   }
   function closeMove() { if (!showing) return; const from = showing.from; showing.behind.inert = false; showing.remove(); showing = null; figure?.hide(); if (stage) bell?.wake(); if (from?.isConnected) from.focus({ preventScroll: true }); poke(); }
 
   /* ---------- the workout ---------- */
+  /* In the workout the tips come in under him while he carries on, and so does the clock. They go when a different move comes up. */
+  let tipsFor = null, tipsNote = '', counted = null;
+  const noteNow = () => { const s = live?.scene?.was || live?.scene; return s && !s.figure?.ahead ? s.note || '' : ''; };      // what today's plan says about the step he is on
+  function fillTips(same) { tipsNote = tipsFor ? noteNow() : ''; wall?.tips(tipsFor ? h('div', {}, formTips(tipsFor), tipsNote && h('p', {}, h('b', {}, 'Today: '), tipsNote)) : null, { same }); }
+  function tips(id = tipsFor ? null : live?.scene?.figure?.id) { tipsFor = id || null; fillTips(false); if (live && !over && id !== null) paint(); poke(); }
   function liveScreen() {
-    const l = live = { wall: h('div', { class: 'wall' }), left: h('span', { class: 'left' }), bar: h('i'), note: h('p', { role: 'status' }), said: h('p', { class: 'said' }), step: h('p', { class: 'step' }), weight: h('div', { class: 'weight' }) };
+    tipsFor = null; const l = live = { wall: h('div', { class: 'wall' }), left: h('span', { class: 'left' }), bar: h('i'), note: h('p', { role: 'status' }), step: h('p', { class: 'step' }), weight: h('div', { class: 'weight' }) };
     l.main = button('', mainTap, { class: 'main' });
     l.pause = button('', () => {
       if (screen === 'ready') return notReady();
       if (engine.state().status === 'paused') { openSound(); if (!begun) { voice.begin(); begun = true; } if (engine.resume()) shell.session.begin(); } else engine.pause();
       frame();
     }, { class: 'pause' });
-    l.back = button('Back', goBack, { class: 'back' }); l.skip = button('Skip this part', () => { engine.skip(); frame(); });
-    l.how = button('How to do it', () => openMove(engine.state().move));
+    l.tips = button('Form tips', () => tips(), { class: 'tips' }); l.back = button('Back', goBack, { class: 'back' }); l.skip = button('Skip this part', () => { engine.skip(); frame(); });
     l.rewind = button('Go back to where I was', rewind, { hidden: true }); l.all = button('I did it all', didAll, { hidden: true }); l.toast = h('div', { class: 'toast', hidden: true }, l.note, l.rewind, l.all);
     l.ask = h('div', { class: 'toast ask', hidden: true, role: 'group', 'aria-label': 'How many more could you have done?' }, l.asks = h('p', {}, ''), h('div', { class: 'three' }, [['0 to 2', -1], ['3 or 4', 0], ['5 or more', 1]].map(([t, by]) => button(t, () => answer(by)))));
     l.end = button('End', () => { if (screen === 'ready') return notReady(); if (engine.askEnd() === 'armed') { l.armed = now() + 4000; paint(); } }, { class: 'end' });
-    l.sound = button(SOUND[voice.level], () => { voice.nextLevel(); put(l.sound, SOUND[voice.level]); }, { class: 'sound', 'aria-label': 'Voice and sounds' });
-    l.top = h('header', { class: 'chrome' }, l.end, l.left, l.sound); l.more = h('div', { class: 'more', hidden: true }, l.step, l.weight, h('div', { class: 'row' }, l.back2 = button('Back', () => l.back.click()), l.skip, l.how));
-    l.said.hidden = !store.get('captions', false); put(l.said, said); put(l.note, message);
-    l.foot = h('footer', { class: 'keys' }, l.toast, l.ask, l.said, h('div', { class: 'place', 'aria-hidden': 'true' }, l.bar), l.more, l.keys = h('div', { class: 'grid' }, l.main, l.pause, l.back));
+    l.sound = button(SOUND[voice.level], () => { voice.setLevel(voice.level === 'silent' ? 'sounds' : 'silent'); put(l.sound, SOUND[voice.level]); }, { class: 'sound' });
+    l.top = h('header', { class: 'chrome' }, l.end, l.left, l.sound); l.more = h('div', { class: 'more', hidden: true }, l.step, l.weight, h('div', { class: 'row' }, l.back2 = button('Back', () => l.back.click()), l.skip, l.tips2 = button('Form tips', () => tips())));
+    put(l.note, message);
+    l.foot = h('footer', { class: 'keys' }, l.toast, l.ask, h('div', { class: 'place', 'aria-hidden': 'true' }, l.bar), l.more, l.keys = h('div', { class: 'grid' }, l.main, l.pause, l.tips, l.back));
     l.el = h('section', { class: 'scr live' }, l.wall, l.top, l.foot, demo && h('div', { class: 'overtag' }, tag())); return l.el;
   }
-  /* The big button. In a set with rest in it, the first tap says the reps are done, so the wall can turn to rest. The clock runs on either way. */
+  /* The big button. In a set with rest in it, the first tap says the reps are done, so the screen can turn to rest. The clock runs on either way. */
   function mainTap() {
     if (screen === 'ready') return launch();
     const s = engine.state(); if (setWithRest(s) && rested !== s.index) { rested = s.index; s.meta.repsDone = [...(s.meta.repsDone || []).filter(i => i !== s.index), s.index]; voice.play('rest'); frame(); return; }
@@ -311,13 +325,14 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   function sizeWall() {
     if (!live) return; const e = edges(), top = Math.max(0, e.t - live.el.getBoundingClientRect().top), bar = over ? 0 : 48;
     live.top.style.paddingTop = top + 'px'; const inset = { top: top + bar, right: e.r, left: e.l, bottom: over ? e.b : 0 };
-    if (!look?.wall) return; if (!wall) wall = look.wall(live.wall, { reduced: less(), heatColour, figure, inset }); else wall.resize(inset);
+    if (!look?.wall) return; if (!wall) { wall = look.wall(live.wall, { reduced: less(), figure: () => figure, inset, onTips: () => tips(), after: counted }); counted = null; } else wall.resize(inset);
   }
   function sceneNow(s) {
-    const d = drawing(s.move); let ahead = null;
+    let ahead = null;
     if (s.circuit) { const k = `${s.meta.date}|${s.index}|${s.segments.length}`; if (likeKey !== k) { likeKey = k; like = lastLike(store.sessions(), s); } ahead = like && lead(s, like, s.meta.laps); }
-    const scene = sceneFrom(s, { name: join.name, plan, drawing: d, lead: ahead, rested: rested === s.index && s.status !== 'ready', reduced: less() });
-    if (scene && s.status === 'ready') { const left = Math.max(0, readyAt - now()), p = 1 - left / READY; scene.clock = String(Math.ceil(left / 1000)); scene.clockTag = 'Starting in'; scene.heat = less() ? .06 : POUR + (.06 - POUR) * clamp(p * 1.15 - .1, 0, 1); scene.note = plan.safety[0]; }
+    const scene = sceneFrom(s, { name: join.name, plan, draw: drawing, lead: ahead, rested: rested === s.index && s.status !== 'ready', reduced: less() });
+    if (scene && s.status === 'ready') { const left = Math.max(0, readyAt - now()), p = 1 - left / READY; scene.clock = String(Math.ceil(left / 1000)); scene.clockTag = 'Starting in'; scene.p = p; scene.heat = less() ? .06 : POUR + (.06 - POUR) * clamp(p * 1.15 - .1, 0, 1); scene.note = plan.safety[0]; }
+    if (tipsFor && scene?.figure?.id !== tipsFor) tips(null);
     return scene;
   }
   /* Shows this instant. Called several times a second, so it only touches what has changed. */
@@ -328,7 +343,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     const armed = l.armed > now(); put(l.end, armed ? 'Tap again to end' : ready ? 'Cancel' : 'End'); l.end.classList.toggle('armed', armed);
     put(l.pause, ready ? 'Not yet' : paused ? 'Carry on' : 'Pause'); put(l.main, ready ? 'Go now' : c ? 'Done' : setWithRest(s) && rested !== s.index ? 'Done, rest' : s.next ? resting ? 'Skip the rest' : 'Next' : 'Finish');
     l.main.disabled = !(s.status === 'running' || ready); l.main.hidden = paused; l.back.hidden = paused || ready;
-    if (message && message === leaving?.words && now() - leaving.at >= 4000) message = ''; l.skip.hidden = !c; l.how.hidden = !join.drawing(s.move).move || !figure; l.rewind.hidden = !s.canRewind; l.all.hidden = !(paused && s.meta.ranOn); const q0 = asked(s); l.ask.hidden = !q0; if (q0) put(l.asks, q0.i === s.index ? 'How many more could you have done?' : `${join.name(q0.x.move)}: how many more could you have done?`); put(l.note, message); l.toast.hidden = !message && !s.canRewind && l.all.hidden; l.more.hidden = !paused;
+    if (message && message === leaving?.words && now() - leaving.at >= 4000) message = ''; l.skip.hidden = !c; l.rewind.hidden = !s.canRewind; l.all.hidden = !(paused && s.meta.ranOn); const q0 = asked(s); l.ask.hidden = !q0; if (q0) put(l.asks, q0.i === s.index ? 'How many more could you have done?' : `${join.name(q0.x.move)}: how many more could you have done?`); put(l.note, message); l.toast.hidden = !message && !s.canRewind && l.all.hidden; l.more.hidden = !paused;
     const mins = Math.ceil(s.sessionLeft / 60); l.left.replaceChildren(ready ? `${mins} min` : `${mins} min left`, ...(demo ? [' ', tag()] : [])); l.bar.style.transform = `scaleX(${(s.progress || 0).toFixed(4)})`;
     put(l.step, `Step ${s.index + 1} of ${s.count}. ${s.segment.block}${c ? `. ${some(c.rounds, 'round')} done${c.target ? ` of ${c.target}` : ''}` : ''}.`);
     /* Resting, the weight on offer is the next set's. The one he has done keeps what he did it with */
@@ -336,9 +351,9 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
       l.key = k; const key = join.weightKey(set, !!c), all = !set.items && join.weighed(set) ? join.steps(set.move) : [], load = set.kg || kgOf({ lb: set.lb }), i = all.findIndex(x => kgOf(x) === load); l.weight.hidden = !all.length;
       if (all.length) l.weight.replaceChildren(h('span', {}, `${from > s.index ? 'Next, ' + join.name(set.move).toLowerCase() : join.name(set.move)}: `, h('b', {}, loadWords(all[i] || set))), h('div', { class: 'pair' }, button('Lighter', () => reweigh(key, set, all[i - 1], from), { disabled: i <= 0 }), button('Heavier', () => reweigh(key, set, all[i + 1], from), { disabled: i >= all.length - 1 })));
     }
-    const shape = [l.toast.hidden, l.more.hidden, l.weight.hidden, l.note.textContent.length > 30, l.rewind.hidden, l.all.hidden, l.ask.hidden, l.said.hidden, win.innerWidth, win.innerHeight].join(); if (shape !== l.shape || (look?.wall && !wall)) { l.shape = shape; sizeWall(); }
-    if (!wall) { l.scene = sceneNow(s); return; }
-    l.scene = sceneNow(s); wall.show(l.scene); const q = wall.colours(); l.top.style.color = q.ink; l.sound.style.color = q.inkRight; l.end.style.setProperty('--on', q.ink); l.end.style.setProperty('--off', q.bar); l.left.style.right = q.split ? `${win.innerWidth - q.split + 14}px` : ''; l.left.classList.toggle('split', !!q.split); theme(q.bar); poke();
+    const shape = [l.toast.hidden, l.more.hidden, l.weight.hidden, l.note.textContent.length > 30, l.rewind.hidden, l.all.hidden, l.ask.hidden, win.innerWidth, win.innerHeight].join(); if (shape !== l.shape || (look?.wall && !wall)) { l.shape = shape; sizeWall(); }
+    l.scene = sceneNow(s); const words = tipsFor ? 'Close tips' : 'Form tips', none = !l.scene.figure || s.status === 'finished'; for (const b of [l.tips, l.tips2]) { put(b, words); b.setAttribute('aria-expanded', String(!!tipsFor)); b.hidden = none; } if (paused) l.tips.hidden = true;
+    if (!wall) return; if (tipsFor && noteNow() !== tipsNote) fillTips(true); wall.show(l.scene); const q = wall.colours(); l.top.style.color = q.ink; l.sound.style.color = q.inkRight; l.end.style.setProperty('--on', q.ink); l.end.style.setProperty('--off', q.bar); l.left.style.right = q.split ? `${win.innerWidth - q.split + 14}px` : ''; l.left.classList.toggle('split', !!q.split); theme(q.bar); poke();
   }
   /* A new weight from here on. The engine has no call for changing a session under way, so it is handed back to it changed. */
   function reweigh(key, one, load, from) {
@@ -377,10 +392,10 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     const extra = { ...join.logExtra(s.meta, r, form.rows, { effort: form.effort }), laps: lapsToSave(s.meta.laps, r), ranOn: undefined, left: undefined, ups: undefined, repsDone: undefined, ...(open ? { open: true, testing: form.tests } : {}) };
     const entry = store.addSession(r, extra); return { entry, saved: store.retry() };
   }
-  /* The wall says DONE, its heat gathers into the bell, and his mark is cut. A tap goes straight to the form. */
+  /* The screen says DONE, its heat gathers into the bell, and his mark is cut. A tap goes straight to the form. */
   function finished() {
     const first = keep(); if (screen !== 'live' || !live || !wall || !bell || less() || away() || !first) return go('home');
-    over = true; live.el.classList.add('over'); sizeWall(); wall.show(sceneFrom(engine.state(), {})); theme(heatColour(1)); poke();
+    tips(null); over = true; live.el.classList.add('over'); sizeWall(); wall.show(sceneFrom(engine.state(), {})); theme(heatColour(1)); poke();
     moment = { at: now() + 1200, go: gather }; live.el.addEventListener('pointerdown', () => { if (moment?.go === gather && over) settle(); }, { once: true });
   }
   function gather() {
@@ -537,16 +552,15 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
 
   /* ---------- settings ---------- */
   function settingsScreen() {
-    const kept = store.get('classes'), c = { from: kept?.from || null, days: Array.isArray(kept?.days) ? kept.days : [] }, help = shell.install.help(), voices = voice.voices?.() || [];
+    const kept = store.get('classes'), c = { from: kept?.from || null, days: Array.isArray(kept?.days) ? kept.days : [] }, help = shell.install.help();
     const box = (words, on, set) => h('label', { class: 'tick' }, h('input', { type: 'checkbox', checked: on, onchange: e => { set(e.target.checked); show(); } }), h('span', {}, words));
     const choose = (name, value, options, set) => h('div', { class: 'opts stack' }, options.map(([v, t, about]) => h('label', {}, h('input', { type: 'radio', name, value: v, checked: v === value, onchange: () => { set(v); show(); } }), h('span', {}, h('b', {}, t), about && h('small', {}, about)))));
     const v = shell.state;
     return page('settings', {
       bellSpace: false, top: [backTo(), tag()],
       body: [title('Settings'),
-        h('h2', {}, 'Voice and beeps'), choose('voice', voice.level, LEVELS.map(l => [l, SOUND[l], { full: 'Says the move, the weight and how. Your music dips while it talks', few: 'Only what you need to hear. Your music dips for that too', sounds: 'No talking', silent: 'Nothing at all. The screen still shows every change' }[l]]), l => voice.setLevel(l)),
-        voices.length > 1 && h('label', { class: 'choose' }, 'Whose voice', h('select', { onchange: e => { voice.setVoice(e.target.value); } }, voices.map(x => h('option', { value: x.voiceURI, selected: x === voice.speaker?.voice }, x.name)))),
-        h('div', { class: 'row' }, button('Try the sound', () => { openSound(); Promise.resolve(voice.sounds?.unlock?.()).then(() => { voice.play('bell'); if (voice.talks) voice.speaker.speak('This is how I sound.', { start() {}, end() {} }); }); })), box('Show the words on the screen as well', store.get('captions', false), x => store.set('captions', x)),
+        h('h2', {}, 'Sound'), choose('sound', voice.level, [['sounds', SOUND.sounds, 'A knock with ten seconds to go, a count of three, then a bell'], ['silent', SOUND.silent, 'Nothing at all. The screen still counts you in']], l => voice.setLevel(l)),
+        h('div', { class: 'row' }, button('Hear the count', () => { openSound(); Promise.resolve(voice.sounds?.unlock?.()).then(() => { ['clack', 'clack', 'clacklast', 'bell'].forEach((n, i) => voice.play(n, { wait: i + .05 })); }); }, { disabled: voice.level === 'silent' })),
         h('h2', {}, 'Your music'), choose('kind', store.get('soundKind', 'over'), [['over', 'Beep over my music', 'Your music keeps playing. No beeps if the phone is on silent'], ['silent', 'Beep even on silent', 'You always hear it, but your music stops']], x => { store.set('soundKind', x); soundKind(); }),
         !navigator.audioSession && h('p', {}, 'This browser does not offer the choice, so it decides for itself.'),
         h('h2', {}, 'Class days'), h('p', {}, 'On these days the class is your session.'), h('div', { class: 'opts n7' }, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n, i) => h('label', {}, h('input', { type: 'checkbox', name: 'class', value: i, checked: c.days.includes(i), onchange: e => { store.set('classes', { from: c.from || date, days: e.target.checked ? [...c.days, i] : c.days.filter(x => x !== i) }); show(); } }), h('span', {}, n)))),
@@ -573,8 +587,8 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     if (e.type === 'change' && ending) { const { ran } = ending; ending = null; if (ran > 120000 && engine.canRewind() && ranOut()) return; voice.finish(); shell.session.end(); finished(); }
     if (['segment', 'item', 'resume', 'back'].includes(e.type) || (e.type === 'pause' && message === leaving?.words)) message = '';
   });
-  /* Hangs, planks and carries: the voice counts them down, but only when told to, and only after it has met the segment. Worked out from
-     where the clock is, so it still holds after a reload or a rewind. The second side waits two seconds, or it would cut off 'swap sides'. */
+  /* Hangs, planks and carries: they are counted down, but only when told to, and only after it has met the segment. Worked out from
+     where the clock is, so it still holds after a reload or a rewind. The second side waits two seconds, or it would sound on top of the swap. */
   let hold = null;
   function holds(s) {
     const c = s.circuit, x = c ? c.items[c.item] : s.segment; if (s.status !== 'running' || !x.cues?.length || !(c || x.hold)) return;
@@ -600,7 +614,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   win.addEventListener('resize', resized); page0.addEventListener('visibilitychange', seen);
   const offShell = shell.on('change', () => { if (screen === 'home') show(); });
   /* The figure takes most of a second to sculpt, so it begins once the first screen is up. Until it is ready the flat drawing stands in. */
-  const getFigure = async () => { if (look?.figure && !figure && !gone) { const f = await look.figure({ files: { strength: files.strength, engineMoves: files.engineMoves }, reduced: less() }); if (gone) f.destroy(); else figure = f; } return figure; };
+  const getFigure = async () => { if (look?.figure && !figure && !gone) { const f = await look.figure({ files: { strength: files.strength, engineMoves: files.engineMoves }, reduced: less(), onWake: poke }); if (gone) f.destroy(); else { figure = f; if (live) { poke(); if (engine.state().segment) paint(); } } } return figure; };
   let gone = false; const later = look?.figure && setTimeout(() => getFigure().catch(e => console.warn('No figure', e)), still ? 0 : 900);
 
   /* ---------- opening: a session the phone closed comes first ---------- */

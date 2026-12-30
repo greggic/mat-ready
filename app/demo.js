@@ -5,9 +5,8 @@
      &less=1  as if the phone asked for less movement        &mark=1  (with bells) opens the newest mark
 
    still=1 stops the clock. window.__app.step(ms) then moves it, and draws, by hand: the only way to see movement while the page is hidden. */
-import { startApp, loadFiles } from './app.js';
+import { startApp, loadFiles, makeSounds } from './app.js';
 import { createStore, addDays } from '../core/engine.js';
-import { createCoach } from '../core/voice.js';
 import { createJoin } from '../core/app-bare/join.js';
 import { demoEntries, demoFile, pretendStorage } from './demo-data.js';
 
@@ -22,7 +21,7 @@ export async function startDemo(root, q) {
     document: { visibilityState: 'visible', addEventListener() {}, removeEventListener() {} }, addEventListener: (k, f) => { if (k === 'resize') window.addEventListener(k, f); }, removeEventListener: (k, f) => window.removeEventListener(k, f), scrollTo() {},
     setInterval: (fn, every) => { timers.set(++n, { fn, every, at: T + every }); return n; }, clearInterval: i => { timers.delete(i); }, requestAnimationFrame: f => window.requestAnimationFrame(f), cancelAnimationFrame: i => window.cancelAnimationFrame(i),
     get innerWidth() { return window.innerWidth; }, get innerHeight() { return window.innerHeight; } };
-  const voice = await createCoach({ captions: true, storage: null, key: 'matready-demo.voice', level: q.get('mute') === '1' || speed > 1 ? 'silent' : 'full' });
+  const voice = await makeSounds({ storage: null, key: 'matready-demo.voice', level: q.get('mute') === '1' || speed > 1 ? 'silent' : 'sounds' });
   const pass = ms => { for (let left = ms; left > 0; left -= 50) { T += Math.min(50, left); for (const x of [...timers.values()]) if (T >= x.at) { x.at = T + x.every; x.fn(); } } };
   const app = await startApp({ root, files, shell: pretendShell(), now, storage, win, voice, demo: true, still, ...(q.get('less') === '1' ? { reduced: true } : {}) }), e = app.engine;
   if (still || want !== 'home') await app.getFigure()?.then(f => f?.ready).catch(() => null);
