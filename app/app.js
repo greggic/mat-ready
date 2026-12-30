@@ -220,8 +220,8 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   /* Six days, each a block that fills with the colour of its mark once it is done. A missed day is only an empty one. */
   function week(w) {
     const line = h('p', { class: 'dayline auto', 'aria-live': 'polite' }), words = x => `${x.name}: ${x.title || (x.status === 'class' ? 'class' : 'day off')}${{ done: ', done', missed: ', not done' }[x.status] || ''}.`; put(line, moved(w));
-    const days = w.days.filter(x => x.date < addDays(w.days[w.days.length - 1].date, w.days.length > 1 ? 0 : 1)).map(x => { const got = doneOn(x.date).map(e => markFor(e.id)).find(Boolean), b = button('', () => { line.classList.remove('auto'); put(line, words(x)); for (const q of box2.children) q.setAttribute('aria-pressed', q === b); if (got) { go('bells'); pick(got.id); } }, { class: x.status, 'aria-label': words(x), 'aria-current': x.isToday ? 'date' : null, style: x.status === 'done' ? `--mark:${effortColour(got?.effort)}` : null }); b.append(h('span', {}, x.name.slice(0, 3)), h('i')); return b; });
-    const box2 = h('div', { class: 'week', style: `--n:${days.length}`, role: 'group', 'aria-label': 'This week' }, days); return [box2, line];
+    const days = w.days.slice(0, 6).map(x => { const got = doneOn(x.date).map(e => markFor(e.id)).find(Boolean), b = button('', () => { line.classList.remove('auto'); put(line, words(x)); for (const q of box2.children) q.setAttribute('aria-pressed', q === b); if (got) { go('bells'); pick(got.id); } }, { class: x.status, 'aria-label': words(x), 'aria-current': x.isToday ? 'date' : null, style: x.status === 'done' ? `--mark:${effortColour(got?.effort)}` : null }); b.append(h('span', {}, x.name.slice(0, 3)), h('i')); return b; });
+    const box2 = h('div', { class: 'week', role: 'group', 'aria-label': 'This week' }, days); return [box2, line];
   }
   function classForm() {
     const f = h('form', { class: 'class', onsubmit: e => { e.preventDefault(); const d = new FormData(f); join.logClass(date, { minutes: +d.get('minutes') || 60, effort: +d.get('effort') || null }); show(); } },

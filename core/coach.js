@@ -77,7 +77,11 @@ const ms = d => Date.parse(d + 'T00:00:00Z');
 export const isDate = d => typeof d === 'string' && ISO.test(d) && !Number.isNaN(ms(d)) && new Date(ms(d)).toISOString().slice(0, 10) === d;
 export const addDays = (d, n) => new Date(ms(d) + n * 864e5).toISOString().slice(0, 10);
 export const daysBetween = (a, b) => Math.round((ms(b) - ms(a)) / 864e5);
-export const weekday = d => (new Date(ms(d)).getUTCDay() + 6) % 7;
+/* His weeks run from the day he began. weekStart is that day of the week, 0 for Monday, and is kept in the state: every state made puts it in force.
+   weekday() is then a day's place in his week, and mondayOf() the first day of it. onCalendar() is the real day of the week, Monday 0. */
+let weekStart = 0;
+const onCalendar = d => (new Date(ms(d)).getUTCDay() + 6) % 7, dayName = i => DAYS[(i + weekStart) % 7];
+export const weekday = d => (onCalendar(d) - weekStart + 7) % 7;
 export const mondayOf = d => addDays(d, -weekday(d));
 /** Today on this phone's own clock: dateOf(new Date()). Don't use toISOString, which is a day out late at night in summer. */
 export const dateOf = t => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
@@ -179,6 +183,7 @@ export function newState(o = {}) {
   for (const [d, c] of Object.entries(o.checkins && typeof o.checkins === 'object' ? o.checkins : {})) { const k = cleanCheck(c); if (isDate(d) && k) checkins[d] = k; }
   return {
     v: 1,
+    weekStart: (weekStart = Number.isInteger(o.weekStart) && o.weekStart > 0 && o.weekStart < 7 ? o.weekStart : 0),
     start: isDate(o.start) ? o.start : '2026-12-28',
     profile: {
       swingShown: o.profile?.swingShown === true,
@@ -257,7 +262,7 @@ export function weekInfo(state, date) {
 
 /* ---------- missed days and class days: rearrange, never pile up ---------- */
 
-const inClasses = (state, d) => !!state.classes.from && d >= state.classes.from && state.classes.days.includes(weekday(d));
+const inClasses = (state, d) => !!state.classes.from && d >= state.classes.from && state.classes.days.includes(onCalendar(d));
 
 /** The week around `date`. Missed strength takes the place of something that matters less. Nothing is doubled up. */
 export const arrangeWeek = (state, date) => { const w = arrange(state, need(date), {}); return { ...w, days: w.days.map(({ src, ...d }) => d) }; };
@@ -269,11 +274,12 @@ function toldToRest(state, d) {
 }
 
 function arrange(state, date, memo) {
+  weekStart = state.weekStart || 0;
   const mon = mondayOf(date), changes = [], dropped = [];
   // What the coach was asking for on a day that has gone, worked out from the log as it stood that morning.
   const asOf = d => (memo[d] ||= arrange({ ...state, log: before(state, d) }, d, memo).days[weekday(d)]);
-  const days = DAYS.map((name, i) => {
-    const d = addDays(mon, i), plan = state.week.find(x => x.day === i) || null, logged = state.log.filter(e => e.date === d);
+  const days = DAYS.map((_, i) => {
+    const name = dayName(i), d = addDays(mon, i), plan = state.week.find(x => x.day === i) || null, logged = state.log.filter(e => e.date === d);
     const cls = inClasses(state, d);
     const status = logged.length ? 'done' : d < date ? (d < state.start || (!plan && !cls) || !['planned', 'class'].includes(asOf(d).status) || toldToRest(state, d) ? 'off' : 'missed') : cls ? 'class' : plan ? 'planned' : 'off';
     return { date: d, day: i, name, status, plan, isClass: cls, session: cls ? { id: 'class', name: 'Jiu-jitsu class', kind: 'class', hard: true, priority: 0, minutes: 60, moves: [] } : plan, src: i, logged };
@@ -362,7 +368,7 @@ const RULE_LIST = [
   { id: 'trained-today', limit: 'rest', from: ['judgement'], what: 'One session a day.',
     hit: x => x.state.log.some(e => e.date === x.date), say: () => "Today's session is in, so the rest of the day is for recovering." },
   { id: 'not-started', limit: 'rest', from: ['judgement'], what: 'Before the start date there is nothing to do.',
-    hit: x => x.date < x.state.start, say: x => `The plan starts on ${DAYS[weekday(x.state.start)]}, so there is nothing to do yet.` },
+    hit: x => x.date < x.state.start, say: x => `The plan starts on ${dayName(weekday(x.state.start))}, so there is nothing to do yet.` },
   { id: 'class', limit: 'rest', from: ['judgement'], what: 'A class is the session, so nothing is added at home. Every other rule still decides whether to go, go light or leave it.',
     hit: x => x.session?.kind === 'class', say: () => 'Class is today\'s session, so there is nothing to add at home.' },
   { id: 'day-off', limit: 'rest', from: ['meeusen2013'], what: 'A planned day off stays off, however good he feels.',

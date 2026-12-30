@@ -1,23 +1,26 @@
-/* The twelve weeks begin on the day he does his first session, not on a date in a file. Until then today is always the first day, so
-   nothing can be missed before he has begun. The days keep their names (Saturday is the big one, Sunday is off, classes fall on their
-   own days), so a first week begun part way through is a short one, and its first lifting day is the plan's first.
+/* The twelve weeks begin on the day he does his first session, whatever day of the week that is, and run in order from there: day two is
+   the plan's second day, every seventh day is off, and nothing is skipped. Until he has done one, today is always day one, so nothing can
+   be missed before he has begun. Classes still fall on their real days.
 
-   The plan's own start is the earliest he can begin. If he waits a week or more the whole plan moves on with him, a week at a time.
+   The plan's own start is the earliest he can begin.
    began: a day to use instead, for the tests and the made-up record, which follow the plan as written. */
 import * as Coach from '../core/coach.js';
 import { createJoin } from '../core/app-bare/join.js';
-import { dayKey, addDays } from '../core/engine.js';
+import { dayKey, addDays, daysBetween } from '../core/engine.js';
 
-const later = (a, b) => a > b ? a : b;
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'], later = (a, b) => a > b ? a : b;
+const calendarDay = d => ((daysBetween('2024-01-01', d) % 7) + 7) % 7;      // 1 January 2024 was a Monday
 
 export function joinFrom({ files, store, now, began }) {
   const base = files.plan.start;
   const firstDay = () => began || later(base, store.sessions({ done: true }).filter(e => e.day >= base && e.name !== 'Class').reduce((a, e) => !a || e.day < a ? e.day : a, null) || dayKey(now()));
-  const plan = Object.defineProperties({ ...files.plan }, { start: { enumerable: true, get: () => later(base, Coach.mondayOf(firstDay())) }, end: { enumerable: true, get: () => addDays(plan.start, 83) } });
-  const join = createJoin({ ...files, plan, store, coach: { ...Coach, newState: s => Coach.newState({ ...s, start: firstDay() }) } });
-  /* In a first week begun late the lifting is a day or two on from where the plan has it. That is where he started, not something he owes. */
-  const settling = week => { const from = firstDay(); return week.days[0].date < from && from <= week.days[6].date && !week.days.some(d => d.status === 'missed'); };
+  const plan = Object.defineProperties({ ...files.plan }, { start: { enumerable: true, get: firstDay }, end: { enumerable: true, get: () => addDays(plan.start, 83) } });
+  const join = createJoin({ ...files, plan, store, coach: { ...Coach, newState: s => Coach.newState({ ...s, weekStart: calendarDay(s.start) }) } });
+  /* The plan is written with Monday as its first day and Saturday as its big one. Its own words are put into his days. The coach's are already in them. */
+  const mine = words => { const by = calendarDay(firstDay()); return !by || !words ? words : words.replace(/\b(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day/g, d => DAYS[(DAYS.indexOf(d) + by) % 7]); };
   return { ...join, plan, firstDay,
-    week(date) { const w = join.week(date), from = firstDay(), late = settling(w); return { ...w, days: w.days.filter(d => d.date >= from || d.status === 'done'), why: late && /has not been done yet/.test(w.why) ? 'The week is running as planned.' : w.why }; },
-    day(date, options) { const d = join.day(date, options); return /session is still to do/.test(d.why) && settling(join.week(date)) ? { ...d, why: d.why.replace(/^\w+'s session is still to do, so it comes first\. /, '') } : d; } };
+    day(date, options) {
+      const d = join.day(date, options);
+      return { ...d, why: d.why.replace(/^\w+'s session is still to do, so it comes first\./, mine), notes: d.notes.map(n => /is the hard one\.$/.test(n) ? mine(n) : n), session: d.session && { ...d.session, why: mine(d.session.why) } };
+    } };
 }
