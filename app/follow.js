@@ -9,6 +9,7 @@
 
    scene is what scene.js makes. It decides nothing about training and keeps no time: every number on it was given to it. */
 import { heatColour, mixColour, textOn, ROOMS } from './heat.js';
+import { turnable } from './turn.js';
 
 const COUNT = 3, GO = 750, clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 const make = (cls, into, tag = 'div') => { const e = document.createElement(tag); e.className = cls; into?.append(e); return e; };
@@ -22,12 +23,12 @@ export function groundOf(s) {
   return heatColour(Math.round(s.heat * 24) / 24);      // in steps, or the figure would be given new clothes several times a second
 }
 
-export function createFollow(el, { reduced = false, figure = () => null, inset = {}, onTips = null, after = null } = {}) {
+export function createFollow(el, { reduced = false, figure = () => null, inset = {}, onTips = null, after = null, hint = false, onTurn = null } = {}) {
   const root = make('v', el), head = make('v-head', root), tag = make('v-tag', head), name = make('v-name', head, 'h2'), amount = make('v-amt', head), note = make('v-note', head);
-  const pic = make('v-pic', root), man = make('v-man', pic), near = make('v-near', pic);
+  const pic = make('v-pic', root), man = make('v-man', pic), near = make('v-near', pic), turn = make('v-turn', pic); turn.textContent = 'Drag to turn'; turn.hidden = !hint;
   const bar = make('v-bar', root), fill = make('', bar, 'i'), foot = make('v-foot', root), time = make('v-time', foot), clock = make('v-clock', time), means = make('v-means', time), side = make('v-side', foot), round = make('v-round', side), lead = make('v-lead', side), next = make('v-next', side);
   const words = make('v-tips', root), flash = make('v-go', root), ruler = make('v-ruler', root, 'span'); bar.setAttribute('aria-hidden', 'true'); flash.setAttribute('aria-hidden', 'true'); ruler.setAttribute('aria-hidden', 'true');
-  man.onclick = () => onTips?.();
+  turnable(man, figure, { mirrored: () => man._m, onTurn: () => { if (!turn.hidden) { turn.hidden = true; onTurn?.(); } } }); man.onclick = () => onTips?.();
   let scene = after, size = { w: 0, h: 0 }, edge = { top: 0, right: 0, bottom: 0, left: 0, ...inset }, ground = '#120e0d', sig = '', who = '', dressed = '', began = 0, clockNow = 0, still = true, redraw = false, open = false, dead = false, goAt = null, held = false, lastClock = '';
   const wide = new Map(), paused = () => scene?.mode === 'paused';
 

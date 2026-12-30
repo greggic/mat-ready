@@ -9,6 +9,8 @@
    Taken from craft/figure-mesh, which came out ahead of the other two (reasons in figure.demo.html). No libraries, no downloads.
    Units are the move files' own: y is up, the floor is 0, he faces +x and his right (near) side is +z. */
 import { drawMove, frameTimes, VIEW } from '../core/app-bare/draw.js';
+import { lightUp, mapMuscles, worked } from './muscles.js';
+import { PEOPLE, partOf } from './people.js';
 
 const FLOOR = 157, PI = Math.PI;
 const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v, mix = (a, b, f) => a + (b - a) * f;
@@ -60,6 +62,13 @@ function headF(x, y, z) {
   d = smin(d, ell(x, y, z, 7.3, 122.6, 0, 1.3, .9, 2.1), 1.2); d = smin(d, ell(x, y, z, 6.6, 119.8, 0, 1.8, 1.6, 2.3), 1.6);
   return smin(d, ell(x, y, z, -.6, 127.8, 6.9, 1.9, 2.8, .9), .6);
 }
+/* a finer face: smaller jaw and nose, higher cheeks, fuller lips */
+function headFine(x, y, z) {
+  let d = ell(x, y, z, -.7, 130.4, 0, 7.9, 8.1, 6.5); d = smin(d, ell(x, y, z, 2.7, 125, 0, 4.9, 5.7, 4.5), 4);
+  d = smin(d, ell(x, y, z, 5.1, 125.3, 2.7, 1.9, 1.9, 1.7), 1.8); d = smin(d, cone(x, y, z, 7.1, 128.4, 0, 8.3, 125.5, 0, .4, .62), 1.2);
+  d = smin(d, ell(x, y, z, 6.9, 122.7, 0, .95, .85, 1.5), .9); d = smin(d, ell(x, y, z, 5.6, 120.4, 0, 1.6, 1.4, 1.7), 1.6);
+  return smin(d, ell(x, y, z, -.6, 127.6, 6.3, 1.6, 2.3, .8), .6);
+}
 function armF(x, a, n) {
   let d = cone(x, a, n, 0, 0, 0, 0, UA, 0, 5, 3.6); d = smin(d, cone(x, a, n, 0, 1, .8, 0, 10, 1.4, 6.3, 3.7), 1.5);
   d = smin(d, ell(x, a, n, 2, 13.8, -.2, 3.3, 7.4, 3.3), 1.1); d = smin(d, ell(x, a, n, -2, 12.5, .3, 3.3, 8.8, 3.7), 1.1);
@@ -78,16 +87,17 @@ function shoeF(x, a, n) {
   d = smin(d, cone(x, a, n, 9, 64.8, .3, 12.4, 65.3, -.2, 3.3, 2.5), 2); d = smin(d, cone(x, a, n, -.4, 57.6, 0, -.4, 61, 0, 3.5, 3.7), 1.5);
   return Math.max(d, a - 67);
 }
-function bodyF(x, y, z) {
+const bodyFor = who => { const { fat: [fatT, fatA, fatL], loose, bare, shape, fine } = who, skull = fine ? headFine : headF; return function bodyF(x, y, z) {
   z = Math.abs(z); const [a, n] = loc(ARM, y, z), [b, m] = loc(LEG, y, z); let t = 1e3, d = 1e3;
-  if (y > 50) { t = torsoF(x, y, z);
-    const shirt = sst(HEM - .8, HEM + .4, y) * Math.max(sst(113.6, 112.4, y + Math.min(0, x) * .45), sst(6.9, 7.9, Math.hypot(x + .5, z)) * sst(119, 117.5, y)); if (shirt > 0) t = mix(t, smin(t - .75, ell(x, y, z, 0, 83, 0, 8.9, 17, 11.7), 3), shirt) }
-  if (y > 112 && z < 14) t = smin(t, headF(x, y, z), 2);
-  if (y < 86) { let l = legF(x, b, m); t = smin(t, l, 2.6);
+  if (y > 50) { t = torsoF(x, y, z) - fatT;
+    const shirt = !loose ? 0 : sst(HEM - .8, HEM + .4, y) * Math.max(sst(113.6, 112.4, y + Math.min(0, x) * .45), sst(6.9, 7.9, Math.hypot(x + .5, z)) * sst(119, 117.5, y)); if (shirt > 0) t = mix(t, smin(t - .75, ell(x, y, z, 0, 83, 0, 8.9, 17, 11.7), 3), shirt) }
+  if (y > 112 && z < 14) t = smin(t, skull(x, y, z), 2);
+  if (y < 86) { let l = legF(x, b, m) - fatL; t = smin(t, l, 2.6);
     /* shorts: a skin of cloth over the hips and the top of the thighs, with a hem */
-    const cloth = Math.min(sst(18.6, 16.8, b), sst(78, 76.6, y)); t -= cloth * (.75 + .35 * sst(6, 17, b)); if (b > 52) d = shoeF(x, b, m) }
-  if (z > 8 && y > 66) t = smin(t, armF(x, a, n) - .9 * sst(SLEEVE + .5, SLEEVE - .5, a) * sst(2, 8, a), 2.4); return Math.min(t, d);
-}
+    const cloth = !loose ? 0 : Math.min(sst(18.6, 16.8, b), sst(78, 76.6, y)); t -= cloth * (.75 + .35 * sst(6, 17, b)); if (b > 52) d = shoeF(x, b, m) }
+  if (z > 8 && y > 66) t = smin(t, armF(x, a, n) - fatA * sst(47, 38, a) - (bare ? 0 : .9 * sst(SLEEVE + .5, SLEEVE - .5, a) * sst(2, 8, a)), 2.4);
+  t = Math.min(t, d); return shape ? shape(x, y, z, t) : t;
+} };
 const HANDZ = [-3.2, -1.05, 1.05, 3.1];
 function handF(x, y, z) {
   let d = ell(x, y, z, 0, 3.6, 0, 1.7, 4.4, 4.1); d = smin(d, cone(x, y, z, 0, -1.6, 0, 0, 1.5, 0, 2.2, 2.2), 2); d = smin(d, ell(x, y, z, .9, 2.6, -2.4, 1.6, 2.8, 1.8), 1.2);
@@ -123,7 +133,8 @@ function* skinOf(F, lo, hi, h, mirror) {
 /* ---------- bones and weights ---------- */
 const B = { pelvis: 0, belly: 1, chest: 2, neck: 3, head: 4, side: 5 }, PER = 10, NB = B.side + PER * 2; // per side: shoulder½ upper elbow½ fore | hip½ thigh knee½ shin | foot toe
 const jointW = (s, w) => { const a = clamp(s / w, -1, 1), f = v => v * v * (3 - 2 * v); return a < 0 ? [f(-a), 1 - f(-a), 0] : [0, 1 - f(a), f(a)] };
-function weigh([x, y, z]) {
+function weigh([x, y, z], who) {
+  if (who.rigid?.(x, y, Math.abs(z))) return [[B.head, 1], [0, 0], [0, 0], [0, 0]];
   const o = B.side + (z < 0 ? PER : 0), za = Math.abs(z), W = new Map(), put = (b, w) => { if (w > .002) W.set(b, (W.get(b) || 0) + w) };
   const [a, n] = loc(ARM, y, za), [b, m] = loc(LEG, y, za); let left = 1;
   const armIn = y > 64 && za > 9 ? (1 - sst(6.2, 11, Math.hypot(x, n))) * sst(-8, -3, a) : 0;
@@ -148,18 +159,29 @@ function lathe(P, n = 28) { const V = [], N = [], I = [], m = P.length; for (let
 const discProfile = (r, h, b) => [[0, -h], [r - b, -h], [r - b, -h], [r - b * .3, -h + b * .3], [r, -h + b], [r, -h + b], [r, h - b], [r, h - b], [r - b * .3, h - b * .3], [r - b, h], [r - b, h], [0, h]];
 /* The sculpting takes about a quarter of a second on a Mac and several times that on a phone, so it is done once, in slices of a few
    thousandths of a second. A message channel starts each slice, because timers in a hidden page only run once a second. */
-let CACHE, SCULPT; const HANDW = ([x, y, z]) => { if (z < -3.6 - (y > 6 ? 1 : 0) && y > 2 && y < 9 && (z < -4.4 || y < 6) && (z < -4.6 || x > .9)) return [[3, 1], [0, 0], [0, 0], [0, 0]]; const a = sst(5.6, 7.6, y), b = sst(9, 10.6, y); return [[0, 1 - a], [1, a - b], [2, b], [0, 0]].sort((p, q) => q[1] - p[1]) };
-function sculpt() { return SCULPT ||= (async () => { const ch = new MessageChannel(), gap = () => new Promise(r => { ch.port1.onmessage = r; ch.port2.postMessage(0) }), out = {}; let work = 0, slices = 0;
-  for (const [k, args, weights] of [['body', [bodyF, [-15, -2, -50.4], [17.4, 142, 50.4], 1.2, true], weigh], ['hand', [handF, [-3.4, -4.4, -8.4], [4.4, 15, 5.8], .55], HANDW], ['bell', [bellF, [-11.6, -26, -11.6], [11.6, 3, 11.6], .95]], ['db', [dbF, [-8, -7.6, -14], [8, 7.6, 14], .8]]]) {
-    const g = skinOf(...args); let r; do { const t0 = performance.now(); do r = g.next(); while (!r.done && performance.now() - t0 < 5); work += performance.now() - t0; slices++; await gap() } while (!r.done); const t1 = performance.now(); out[k] = pack(r.value, weights); work += performance.now() - t1; await gap() }
-  out.ball = pack(lathe(Array.from({ length: 17 }, (_, i) => [Math.sin(i / 16 * PI), -Math.cos(i / 16 * PI)]))); ch.port1.close(); out.ms = work; out.slices = slices; return CACHE = out })() }
+const BODIES = {}, MAKING = {}; let CACHE, SCULPT; const HANDW = ([x, y, z]) => { if (z < -3.6 - (y > 6 ? 1 : 0) && y > 2 && y < 9 && (z < -4.4 || y < 6) && (z < -4.6 || x > .9)) return [[3, 1], [0, 0], [0, 0], [0, 0]]; const a = sst(5.6, 7.6, y), b = sst(9, 10.6, y); return [[0, 1 - a], [1, a - b], [2, b], [0, 0]].sort((p, q) => q[1] - p[1]) };
+async function carve(jobs) { const ch = new MessageChannel(), gap = () => new Promise(r => { ch.port1.onmessage = r; ch.port2.postMessage(0) }), out = {}; let work = 0, slices = 0;
+  for (const [k, args, weights] of jobs) {
+    const g = skinOf(...args); let r; do { const t0 = performance.now(); do r = g.next(); while (!r.done && performance.now() - t0 < 5); work += performance.now() - t0; slices++; await gap() } while (!r.done); const t1 = performance.now(); out[k] = pack(r.value, weights); out[k].V = r.value.V; work += performance.now() - t1; await gap() }
+  ch.port1.close(); out.ms = work; out.slices = slices; return out }
+/* Each person is carved the first time he or she is wanted, and kept */
+const sculptBody = id => MAKING[id] ||= (async () => { const who = PEOPLE[id], x = who.box || {}, w = v => weigh(v, who), { body, ms, slices } = await carve([['body', [bodyFor(who), [x.back ?? -15, -2, -50.4], [x.front ?? 17.4, x.top ?? 142, 50.4], 1.2, true], w]]);
+  body.map = mapMuscles(body.V.map(v => { const [px, y, z] = v, [a, n] = loc(ARM, y, Math.abs(z)), [b, m] = loc(LEG, y, Math.abs(z)); let arm = 0, leg = 0; for (const [i, g] of w(v)) if (i >= B.side) (i - B.side) % PER < 4 ? arm += g : leg += g; return { x: px, y, z, a, n, b, m, arm, leg } })); delete body.V; body.ms = ms; body.slices = slices; return BODIES[id] = body })();
+function sculpt(id) { return (SCULPT ||= (async () => { const out = await carve([['hand', [handF, [-3.4, -4.4, -8.4], [4.4, 15, 5.8], .55], HANDW], ['bell', [bellF, [-11.6, -26, -11.6], [11.6, 3, 11.6], .95]], ['db', [dbF, [-8, -7.6, -14], [8, 7.6, 14], .8]]]);
+  out.ball = pack(lathe(Array.from({ length: 17 }, (_, i) => [Math.sin(i / 16 * PI), -Math.cos(i / 16 * PI)]))); return CACHE = out })()).then(() => sculptBody(id)) }
+
+/** One person's finished body, for checks */
+export const carved = id => sculpt(id).then(() => BODIES[id]);
 
 /* ---------- moves ---------- */
 /* how far each foot and hand sits from the middle, and which way the elbows and knees open */
 const LAY = { 'overhead-press': { h: 21, e: .5 }, 'half-kneeling-press': { h: 21, e: .5 }, 'bottoms-up-hold': { h: 20, e: .4 }, goblet: { f: 12, k: .55, e: .15 }, 'bench-squat': { f: 11, k: .4, h: 7 }, squat: { f: 12, k: .5, h: 6 }, swing: { f: 13.5, k: .35, h: 2.7 }, 'kettlebell-deadlift': { f: 12.5, k: .4, h: 2.7 }, pull: { f: 5, h: 19, e: .75 }, 'band-pull-up': { f: 4, h: 19, e: .75 }, 'negative-pull-up': { f: 6, h: 19, e: .75 }, hang: { f: 5, h: 18, e: .6 }, 'hanging-knee-raise': { f: 5, h: 18, e: .6 }, press: { f: 6, h: 20, e: .62 }, 'incline-press-up': { f: 6, h: 19, e: .62 }, 'feet-up-press-up': { f: 6, h: 20, e: .62 }, burpee: { f: 9, h: 17, e: .4, k: .3 }, sprawl: { f: 9, h: 17, e: .4, k: .3 }, carry: { f: 5, h: 21, e: .1 }, 'farmers-carry': { f: 5, h: 21.5, e: .1 }, 'rack-carry': { f: 5, h: 15, e: .35 }, 'overhead-carry': { f: 5, h: 17, e: .3 }, tgu: { f: 13, fb: 12, h: 16, hb: 29, e: .2, k: .1 }, 'half-get-up': { f: 13, fb: 12, h: 16, hb: 29, e: .2, k: .1 }, row: { f: 7, h: 9, k: .12, e: .35 }, 'dead-bug': { f: 8, h: 14, k: 0 }, rowkb: { f: 8, h: 16, hb: 13, e: .12 }, 'bent-over-row': { f: 9, h: 18, e: .2 }, plank: { f: 6, h: 14, e: 0 }, 'heavy-hold': { f: 9, h: 21, e: .1 }, 'db-bench-press': { f: 14, h: 19, e: .7, k: .15 }, lunge: { f: 7 }, bag: { h: 8, f: 9, e: .5 }, bike: { f: 6, h: 14 }, sprint: { f: 6, h: 14 }, skip: { f: 5, h: 24, e: -.2 }, run: { f: 4, h: 16 }, climber: { f: 6, h: 17 }, 'ab-rollout': { h: 5, f: 6 }, oneleg: { f: 3 }, overband: { h: 34, e: .1 }, breathe: { f: 9, h: 8, e: 1.4 } };
 /* where the camera stands for each move: turn round from side on, and height, both in radians */
 const VIEWS = { 'overhead-press': [1.02, .1], 'half-kneeling-press': [.98, .12], 'rack-carry': [.95, .1], 'overhead-carry': [.95, .1], 'bottoms-up-hold': [.3, .1], swing: [.36, .12], goblet: [.66, .13], 'db-rdl': [.62, .13], press: [.5, .2], 'feet-up-press-up': [.5, .2], pull: [.95, .08], 'band-pull-up': [.95, .08], 'negative-pull-up': [.8, .1], hang: [.95, .08], 'hanging-knee-raise': [.8, .08],
-  row: [.42, .15], bike: [.5, .14], sprint: [.5, .14], bag: [.4, .1], skip: [.7, .12], twist: [.7, .26], lunge: [.38, .2], side: [.3, .3], 'side-plank': [.3, .2], roller: [.24, .14], overband: [.72, .12], breathe: [.4, .24], 'dead-bug': [.45, .24], 'hip-bridge': [.42, .18], 'single-leg-bridge': [.42, .18], roll: [.42, .18], hundred: [.42, .2], strap: [.45, .18], child: [.5, .24], swim: [.45, .24], swan: [.45, .2], 'farmers-carry': [.72, .12], tgu: [.45, .16], 'half-get-up': [.45, .2] }, viewOf = m => VIEWS[m.id] || [.55, .15];
+  row: [.42, .15], bike: [.5, .14], sprint: [.5, .14], bag: [.4, .1], skip: [.7, .12], twist: [.7, .26], lunge: [.38, .2], side: [.3, .3], 'side-plank': [.3, .2], roller: [.24, .14], overband: [.72, .12], breathe: [.4, .24], 'dead-bug': [.45, .24], 'hip-bridge': [.42, .18], 'single-leg-bridge': [.42, .18], roll: [.42, .18], hundred: [.42, .2], strap: [.45, .18], child: [.5, .24], swim: [.45, .24], swan: [.45, .2], 'farmers-carry': [.72, .12], tgu: [.45, .16], 'half-get-up': [.45, .2] };
+/* The muscles doing the work are on the back of him in these, so the camera starts behind his shoulder */
+const BEHIND = { swing: [-.62, .12], 'kettlebell-deadlift': [-.66, .16], 'db-rdl': [-.66, .16], 'single-leg-rdl': [-.6, .16], 'kickstand-deadlift': [-.6, .16], rowkb: [-.2, .46], 'bent-over-row': [-.2, .46], pull: [-1.05, .08], 'band-pull-up': [-1.05, .08], 'negative-pull-up': [-1.05, .1], skip: [-.7, .12] }, /* and in these they face the floor or are folded away, so they glow through him */
+THROUGH = new Set(['lunge', 'hipflex', 'bug', 'dead-bug', 'plank', 'ab-rollout', 'heavy-hold', 'climber']), viewOf = m => BEHIND[m.id] || VIEWS[m.id] || [.55, .15];
 /* Changes the flat pose needs before it stands up in the round. The move files are never touched. */
 const flip = k => [240 - k[0], k[1] - 2, 188 - k[2], 240 - k[3], k[4], 240 - k[5], k[6], 240 - k[7], k[8], 240 - k[9], k[10]];
 const FIX = {
@@ -270,27 +292,24 @@ function kitOf(m) { const L = [], ID0 = m.id, dome = (r, h, d) => lathe([[0, 0],
 /* ---------- drawing ---------- */
 const VS = `#version 300 es
 precision highp float;precision highp int;
-layout(location=0)in vec3 aP;layout(location=1)in vec3 aN;layout(location=2)in uvec4 aB;layout(location=3)in vec4 aW;layout(location=4)in vec4 aX;
+layout(location=0)in vec3 aP;layout(location=1)in vec3 aN;layout(location=2)in uvec4 aB;layout(location=3)in vec4 aW;layout(location=4)in vec4 aX;layout(location=5)in vec4 aM;
 uniform vec4 uB[${NB * 3}];uniform mat4 uVP;uniform mat4 uSM;uniform vec3 uScale;uniform float uHull;
-out vec3 vP;out vec3 vN;out vec3 vS;out float vA;out vec3 vO;
-void main(){vO=aP;vec3 p=aP*uScale;vec4 a=vec4(0),b=a,c=a;for(int i=0;i<4;i++){int k=int(aB[i])*3;a+=uB[k]*aW[i];b+=uB[k+1]*aW[i];c+=uB[k+2]*aW[i];}
+out vec3 vP;out vec3 vN;out vec3 vS;out float vA;out vec3 vO;out vec2 vM;
+void main(){vO=aP;vM=aM.xy;vec3 p=aP*uScale;vec4 a=vec4(0),b=a,c=a;for(int i=0;i<4;i++){int k=int(aB[i])*3;a+=uB[k]*aW[i];b+=uB[k+1]*aW[i];c+=uB[k+2]*aW[i];}
 vec4 q=vec4(p,1);vec3 w=vec3(dot(a,q),dot(b,q),dot(c,q)),n=aN/uScale;vN=vec3(dot(a.xyz,n),dot(b.xyz,n),dot(c.xyz,n));if(uHull>0.)w+=normalize(vN)*uHull;vP=w;vA=aX.x;
 vec4 s=uSM*vec4(w,1);vS=s.xyz*.5+.5;gl_Position=uVP*vec4(w,1);}`;
 /* what he wears is worked out from where a point sat on the standing sculpture. 0 skin, 1 shorts, 2 shoes, 3 hair, 4 sole, 5 T-shirt, 6 tights */
-const FS = `#version 300 es
+const FS = id => `#version 300 es
 precision highp float;precision highp int;precision mediump sampler2DShadow;
-in vec3 vP;in vec3 vN;in vec3 vS;in float vA;in vec3 vO;uniform vec3 uCol[7];uniform vec3 uOne;uniform int uProp;uniform float uGloss;uniform float uHull;uniform vec3 uEdge;uniform vec3 uBand;uniform vec3 uEye;uniform vec3 uL;uniform vec3 uKey;uniform vec3 uSky;uniform vec3 uGround;uniform sampler2DShadow uSh;out vec4 o;
-int part(){float x=vO.x,y=vO.y,z=abs(vO.z),a=(109.-y)*.70711+(z-15.)*.70711,n=(y-109.)*.70711+(z-15.)*.70711,b=(67.-y)*.95106+(z-8.)*.30902;
-if(a>${SLEEVE.toFixed(1)}&&n>-6.5&&y>58.)return 0;if(y<78.&&b>56.8)return b>65.2?4:2;if(y<${HEM.toFixed(1)})return b<17.2?1:6;
-if(y>120.){float h=131.8+(x<3.5?(x-3.5)*1.05:(x-3.5)*.25);return y>max(h,124.)&&!(z>6.&&length(vec2((x+.6)/2.5,(y-127.8)/3.4))<1.)?3:0;}
-return y+min(0.,x)*.45<113.||(y<118.2&&length(vec2(x+.5,z))>7.4)?5:0;}
+in vec3 vP;in vec3 vN;in vec3 vS;in float vA;in vec3 vO;in vec2 vM;uniform vec3 uCol[12];uniform vec3 uHot;uniform vec3 uWarm;uniform float uShiny;uniform float uThrough;uniform vec3 uOne;uniform int uProp;uniform float uGloss;uniform float uHull;uniform vec3 uEdge;uniform vec3 uBand;uniform vec3 uEye;uniform vec3 uL;uniform vec3 uKey;uniform vec3 uSky;uniform vec3 uGround;uniform sampler2DShadow uSh;out vec4 o;
+${partOf(id)}
 void main(){if(uHull>0.){o=vec4(uEdge,1);return;}if(uProp==4){o=vec4(pow(uOne,vec3(1./2.2)),1);return;}
 vec3 n=normalize(vN),v=normalize(uEye-vP);if(dot(n,v)<-.2)n=-n;vec3 c=uOne;float gl=uGloss;
-if(uProp==0){int r=part();c=uCol[r];gl=r==0?.22:r==2||r==4?.3:r==3?.04:.06;}else if(uProp==2)c=mix(uBand,c,smoothstep(1.7,2.1,abs(vO.y+15.6)));else if(uProp==3&&abs(vO.z)>5.)c=mix(uBand,c,smoothstep(.9,1.2,abs(abs(vO.z)-9.2)));
+float hm=0.,wm=0.;if(uProp==0){int r=part();c=uCol[r];gl=r==8&&uShiny>0.?1.:r==0?.22:r==2||r==4?.3:r==3?.04+uShiny*.4:.06;hm=smoothstep(.36,.6,vM.x);wm=smoothstep(.36,.6,vM.y)*(1.-hm);c=mix(mix(c,uWarm,wm*.86),uHot,hm*.95);if(uThrough>0.){if(hm<.5)discard;o=vec4(pow(uHot,vec3(1./2.2)),1.)*uThrough;return;}}else if(uProp==2)c=mix(uBand,c,smoothstep(1.7,2.1,abs(vO.y+15.6)));else if(uProp==3&&abs(vO.z)>5.)c=mix(uBand,c,smoothstep(.9,1.2,abs(abs(vO.z)-9.2)));
 float nl=dot(n,uL),sh=0.;vec3 s=vS;s.z-=.0035+.004*(1.-clamp(nl,0.,1.));for(int i=0;i<4;i++)sh+=texture(uSh,vec3(s.xy+(vec2(i&1,i>>1)-.5)*.0028,s.z));sh*=.25;
 float d=clamp((nl+.15)/1.15,0.,1.);d*=mix(1.,mix(.1,1.,sh),smoothstep(-.1,.2,nl));
 float ao=vA*(.75+.25*smoothstep(0.,22.,vP.y));vec3 amb=mix(uGround,uSky,n.y*.5+.5)*ao;float fr=pow(1.-clamp(dot(n,v),0.,1.),3.5);vec3 h=normalize(uL+v);float sp=pow(max(dot(n,h),0.),mix(10.,70.,gl))*gl*sh;
-vec3 cl=c*(amb+uKey*d*1.1)+c*vec3(1.,.55,.4)*.1*smoothstep(.45,0.,abs(nl))*ao+uKey*sp*.5+uSky*fr*.3*ao;
+vec3 cl=c*(amb+uKey*d*1.1)+c*vec3(1.,.55,.4)*.1*smoothstep(.45,0.,abs(nl))*ao+uKey*sp*.5+uSky*fr*.3*ao+uHot*hm*.3+uWarm*wm*.12;
 cl=cl/(cl*.22+.86);o=vec4(pow(clamp(cl,0.,1.),vec3(1./2.2)),1.);}`;
 const GV = `#version 300 es
 precision highp float;layout(location=0)in vec3 aP;uniform mat4 uVP;uniform mat4 uSM;uniform vec3 uC;out vec3 vP;out vec3 vS;void main(){vP=vec3(aP.x*190.+uC.x,uC.y,aP.y*190.);vec4 s=uSM*vec4(vP,1);vS=s.xyz*.5+.5;gl_Position=uVP*vec4(vP,1);}`;
@@ -308,12 +327,13 @@ o=vec4(uShade*k,k)+vec4(uLine*m,m)*(1.-k);if(o.a<.004)discard;}`;
 const hex = h => { h = String(h || '#c8432a').replace('#', ''); if (h.length === 3) h = [...h].map(c => c + c).join(''); const v = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255); return v.some(Number.isNaN) ? [.784, .263, .165] : v };
 const lin = c => (typeof c === 'string' ? hex(c) : c).map(v => v ** 2.2), light = c => { const [r, g, b] = lin(c); return .2126 * r + .7152 * g + .0722 * b };
 const ratio = (a, b) => { const p = light(a) + .05, q = light(b) + .05; return Math.max(p, q) / Math.min(p, q) }, css = c => '#' + c.map(v => Math.round(clamp(v) * 255).toString(16).padStart(2, '0')).join('');
-export function coloursFor(back) {
+export function coloursFor(back, person = 'mack') {
   const b = hex(back), L = light(b), dark = L < .07, pale = L > .5, ink = ratio(b, '#f5eee2') > 3.2 ? '#f5eee2' : '#1a1210', white = [1, 1, 1], black = [.05, .035, .035];
   const accent = ['#ffc62e', '#fff3da', '#1b1e26'].map(hex).sort((p, q) => (ratio(q, b) >= 2.6) - (ratio(p, b) >= 2.6))[0];
-  return { dark, back: b, skin: '#b8734d', hair: '#1d1512', shoes: '#f4efe6', sole: '#9a9ca1', shirt: pale ? '#b5391f' : '#f5eee2', shorts: dark ? '#98a4b6' : '#1c2740', tights: dark ? '#5a667c' : '#3a465c',
+  const { dark: dark9 = '#1a1210', ...own } = (PEOPLE[person] || PEOPLE.mack).colours({ dark, pale });
+  return { dark, back: b, trim: '#ffc62e', face: '#f5eee2', dark9, lip: '#8c3b34', eye: '#fbf7f0', hot: '#ff2410', warm: '#ffab1f', skin: '#b8734d', hair: '#1d1512', shoes: '#f4efe6', sole: '#9a9ca1', shirt: pale ? '#1f6f6a' : '#f5eee2', shorts: dark ? '#98a4b6' : '#1c2740', tights: dark ? '#5a667c' : '#3a465c',
     iron: dark ? '#6d747f' : '#20232a', band: '#ffc62e', accent, steel: dark ? '#aeb4bc' : '#8b9097', frame: dark ? '#7c828c' : '#23262d', dark: dark ? '#5b616b' : '#1b1e24', pad: dark ? '#5d6470' : '#262a33', wood: '#b57f4c', water: '#3f7d9c', cork: '#c79a63', mat: dark ? lerp(b, white, .24) : pale ? lerp(b, [.2, .27, .35], .5) : lerp(b, black, .42),
-    edge: dark ? lerp(b, [1, .93, .86], .5) : lerp(b, black, .8), shade: dark ? [0, 0, 0] : lerp(b, black, .82), deep: dark ? .62 : pale ? .4 : .5, line: pale ? lerp(b, black, .4) : lerp(b, white, .6), ink, belt: ['#ffc62e', '#1a1210', '#f5eee2', '#c8321c'].map(c => [Math.min(ratio(c, b), ratio(c, ink)), c]).sort((p, q) => q[0] - p[0])[0][1] };
+    edge: dark ? lerp(b, [1, .93, .86], .5) : lerp(b, black, .8), shade: dark ? [0, 0, 0] : lerp(b, black, .82), deep: dark ? .62 : pale ? .4 : .5, line: pale ? lerp(b, black, .4) : lerp(b, white, .6), ink, belt: ['#ffc62e', '#1a1210', '#f5eee2', '#c8321c'].map(c => [Math.min(ratio(c, b), ratio(c, ink)), c]).sort((p, q) => q[0] - p[0])[0][1], ...own };
 }
 
 /* ---------- which moves there are ---------- */
@@ -337,18 +357,22 @@ export const poseOf = (move, seconds, effort = .5) => solve(solid(move), seconds
 export const keyTimes = m => { const T = frameTimes(m), out = []; let last = null; m.k.forEach((k, i) => { if (!last || k.some((v, j) => Math.abs(v - last[j]) > 3)) { out.push(T[i]); last = k } }); if (out.length > 1 && last.every((v, j) => Math.abs(v - m.k[0][j]) <= 3)) out.pop(); while (out.length > 8) for (let i = out.length - 1; i > 0; i -= 2) out.splice(i, 1); return out };
 
 /* ---------- one graphics context: everything that has to be made again if the phone takes it away ---------- */
-function createStage(canvas) {
+function createStage(canvas, first) {
   const gl = canvas.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: true, powerPreference: 'low-power' }); if (!gl) return null;
   const prog = (v, f) => { const p = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(h) || 'shader'); gl.attachShader(p, h) } gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(p) || 'program'); const u = {}; for (let i = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i--;) { const n = gl.getActiveUniform(p, i).name; u[n.replace('[0]', '')] = gl.getUniformLocation(p, n) } return { p, u } };
   const upload = g => { const a = gl.createVertexArray(), v = gl.createBuffer(), i = gl.createBuffer(); gl.bindVertexArray(a); gl.bindBuffer(gl.ARRAY_BUFFER, v); gl.bufferData(gl.ARRAY_BUFFER, g.v, gl.STATIC_DRAW); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, i); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, g.i, gl.STATIC_DRAW);
     for (let k = 0; k < 5; k++) gl.enableVertexAttribArray(k); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, STRIDE, 0); gl.vertexAttribPointer(1, 3, gl.BYTE, true, STRIDE, 12); gl.vertexAttribIPointer(2, 4, gl.UNSIGNED_BYTE, STRIDE, 16); gl.vertexAttribPointer(3, 4, gl.UNSIGNED_BYTE, true, STRIDE, 20); gl.vertexAttribPointer(4, 4, gl.UNSIGNED_BYTE, true, STRIDE, 24); gl.bindVertexArray(null);
     return { a, n: g.n, t: g.i.BYTES_PER_ELEMENT === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, free() { gl.deleteVertexArray(a); gl.deleteBuffer(v); gl.deleteBuffer(i) } } };
-  const pr = prog(VS, FS), gr = prog(GV, GF), bufs = {}; for (const k of ['body', 'hand', 'bell', 'db', 'ball']) bufs[k] = upload(CACHE[k]); bufs.rod = upload(pack(lathe(discProfile(1, .5, .02), 12))); bufs.slab = upload(pack(boxMesh(1, 1, 1, .04))); bufs.wheel = upload(pack(lathe(discProfile(9, 2.4, 1))));
+  const progs = {}, gr = prog(GV, GF), bufs = {}; let pr = null, who = null, lit = null; for (const k of ['hand', 'bell', 'db', 'ball']) bufs[k] = upload(CACHE[k]); bufs.rod = upload(pack(lathe(discProfile(1, .5, .02), 12))); bufs.slab = upload(pack(boxMesh(1, 1, 1, .04))); bufs.wheel = upload(pack(lathe(discProfile(9, 2.4, 1))));
   const fa = gl.createVertexArray(), fb = gl.createBuffer(); gl.bindVertexArray(fa); gl.bindBuffer(gl.ARRAY_BUFFER, fb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); gl.bindVertexArray(null);
   const depth = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, depth); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT16, SH, SH); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
   const fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depth, 0); gl.drawBuffers([gl.NONE]); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
-  let kit = [], cam = null, path = [];
+  let kit = [], cam = null, path = []; const spin = { yaw: 0, pit: 0, zoom: 1 };
+  /* which muscles are lit is four bytes a point, in a list of their own, written again for each move */
+  const lights = () => { if (!lit || !bufs.body) return; gl.bindBuffer(gl.ARRAY_BUFFER, bufs.lights); gl.bufferData(gl.ARRAY_BUFFER, lightUp(BODIES[who].map, lit), gl.DYNAMIC_DRAW) };
+  function setWho(id) { if (id === who || !BODIES[id]) return; bufs.body?.free(); who = id; pr = progs[id] ||= prog(VS, FS(id)); bufs.body = upload(BODIES[id]); bufs.lights ||= gl.createBuffer(); gl.bindVertexArray(bufs.body.a); gl.bindBuffer(gl.ARRAY_BUFFER, bufs.lights); gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.UNSIGNED_BYTE, true, 4, 0); gl.bindVertexArray(null); gl.bufferData(gl.ARRAY_BUFFER, BODIES[id].map.count * 4, gl.DYNAMIC_DRAW); lights() }
+  setWho(first);
   const bone = new Float32Array(NB * 12), putB = (i, R, rest, p) => { const o = i * 12, t = sub(p, mv(R, rest)); for (let r = 0; r < 3; r++) { bone[o + r * 4] = R[0][r]; bone[o + r * 4 + 1] = R[1][r]; bone[o + r * 4 + 2] = R[2][r]; bone[o + r * 4 + 3] = t[r] } };
 
   /* Everything he touches or stands on this frame. */
@@ -368,8 +392,8 @@ function createStage(canvas) {
     return L }
 
   /* Everything he and his kit fill over a whole rep, so the camera can be set once and nothing leaves the picture. */
-  function setMove(m) { kit.forEach(k => k.gpu && k.gpu.free()); const K = kitOf(m), pts = [], put = (p, r) => pts.push([p, r]);
-    for (let i = 0; i < 32; i++) { const p = solve(m, m.s * i / 32, .5); put(p.head, 11); put(p.hip, 10); for (const s of [0, 1]) { put(p['sh' + s], 6); put(p['knee' + s], 5); put(p.hands[s].el, 4); put(p.hands[s].g, 5); const f = p.bones[B.side + s * PER + 8][0], h = p.hands[s]; for (const [a, b] of [[-5, -5], [13, -5], [0, 2]]) put(add(p.feet[s], mv(f, [a, b, 0])), 4.5); if (h.curl < 1) put(add(h.p, h.R[1], 12), 3) } p.loads.forEach(l => put(l.g === 'bell' ? add(l.p, l.R[1], -14.4 * l.s) : l.p, 11 * l.s)) }
+  function setMove(m) { lit = worked(m); lights(); kit.forEach(k => k.gpu && k.gpu.free()); const K = kitOf(m), pts = [], put = (p, r) => pts.push([p, r]);
+    for (let i = 0; i < 32; i++) { const p = solve(m, m.s * i / 32, .5); put(p.head, 13); put(p.hip, 10); for (const s of [0, 1]) { put(p['sh' + s], 6); put(p['knee' + s], 5); put(p.hands[s].el, 4); put(p.hands[s].g, 5); const f = p.bones[B.side + s * PER + 8][0], h = p.hands[s]; for (const [a, b] of [[-5, -5], [13, -5], [0, 2]]) put(add(p.feet[s], mv(f, [a, b, 0])), 4.5); if (h.curl < 1) put(add(h.p, h.R[1], 12), 3) } p.loads.forEach(l => put(l.g === 'bell' ? add(l.p, l.R[1], -14.4 * l.s) : l.p, 11 * l.s)) }
     const heart = l => l.g === 'bell' ? add(l.p, l.R[1], -14.4 * l.s) : l.p; path = [];
     if (ROUTE.has(m.id)) { const way = Array.from({ length: 97 }, (_, i) => { const p = solve(m, m.s * i / 96, .5); return heart(p.loads[p.loads.length - 1]) }); for (const p of way) if (path.every(q => len(sub(p, q)) > 6.2)) path.push(p) }
     if (K.mat) { let a = 1e3, b = -1e3; for (const [p, r] of pts) if (p[1] < 45) { a = Math.min(a, p[0] - r); b = Math.max(b, p[0] + r) } K.L.push({ mesh: boxMesh(b - a + 10, 2.5, 52, 1.1), p: [(a + b) / 2, -1.25, 0], a: 0, c: 'mat' }) }
@@ -377,15 +401,15 @@ function createStage(canvas) {
     kit = K.L; kit.mat = K.mat; cam = { pts } }
 
   /* The nearest camera that keeps every one of those points inside the frame, feet towards the bottom. */
-  function camera(asp) { if (cam.asp === asp) return cam; const [yaw, pit] = cam.view, dir = [Math.sin(yaw) * Math.cos(pit), Math.sin(pit), Math.cos(yaw) * Math.cos(pit)], right = nrm(cross([0, 1, 0], dir)), up = cross(dir, right), P = cam.pts.map(([p, r]) => [dot(p, right), dot(p, up), dot(p, dir), r]);
+  function camera(asp) { if (cam.asp === asp) return cam; const yaw = cam.view[0] + spin.yaw, pit = cam.view[1] + spin.pit, dir = [Math.sin(yaw) * Math.cos(pit), Math.sin(pit), Math.cos(yaw) * Math.cos(pit)], right = nrm(cross([0, 1, 0], dir)), up = cross(dir, right), P = cam.pts.map(([p, r]) => [dot(p, right), dot(p, up), dot(p, dir), r]);
     let D = 500, cx = 0, cy = 0; const span = (j, c, k) => { let a = 1e9, b = -1e9; for (const p of P) { const q = k / (D - p[2]); a = Math.min(a, (p[j] - c - p[3]) * q); b = Math.max(b, (p[j] - c + p[3]) * q) } return [a, b] };
     for (let i = 0; i < 14; i++) { const [a, b] = span(0, cx, FOV / asp), [l, h] = span(1, cy, FOV); cx += (a + b) / 2 * D * asp / FOV; cy += (l + h) / 2 * D / FOV; D *= Math.max((b - a) / 1.87, (h - l) / 1.86) ** .9; D = clamp(D, 200, 3000) }
     const [l, h] = span(1, cy, FOV); cy -= Math.max(0, .93 + l) * .35 * D / FOV; // spare height goes mostly above him
-    Object.assign(cam, { asp, dir, right, up, D, c: add(mv([right, up, dir], [cx, cy, 0]), [0, 0, 0]) }); return cam }
+    D = Math.max(120, D / spin.zoom); if (cam.on) { const [p, r] = cam.on; D = r * FOV * 1.04; Object.assign(cam, { asp, dir, right, up, D, c: p }); return cam } Object.assign(cam, { asp, dir, right, up, D, c: add(mv([right, up, dir], [cx, cy, 0]), [0, 0, 0]) }); return cam }
 
   function people(p, L, U, pass, hull) { const M3 = gl.uniform4fv.bind(gl, U.uB), go = b => { gl.bindVertexArray(b.a); gl.drawElements(gl.TRIANGLES, b.n, b.t, 0) }, out = hull ? gl.FRONT : gl.BACK, inn = hull ? gl.BACK : gl.FRONT, C = cam.col;
     gl.uniform1f(U.uHull, hull); gl.uniform3f(U.uScale, 1, 1, 1); gl.uniform1i(U.uProp, 0); gl.enable(gl.CULL_FACE); gl.cullFace(out); p.bones.forEach((b, i) => putB(i, ...b)); if (p.ribs) { const [R, rest, at] = p.bones[B.chest], g = 1 + p.ribs * .2; putB(B.chest, [R[0].map(v => v * g), R[1], R[2].map(v => v * (1 + p.ribs * .1))], rest, at); const [r2, s2, a2] = p.bones[B.belly]; putB(B.belly, [r2[0].map(v => v * (1 + p.ribs * .12)), r2[1], r2[2]], s2, a2) } M3(bone); go(bufs.body);
-    gl.uniform1i(U.uProp, 1); if (pass) { gl.uniform3fv(U.uOne, C.skin); gl.uniform1f(U.uGloss, .22) }
+    gl.uniform1i(U.uProp, 1); if (pass) { gl.uniform3fv(U.uOne, C.hand || C.skin); gl.uniform1f(U.uGloss, .22); }
     p.hands.forEach((h, s) => { const m = s ? -1 : 1, R = h.R, c = h.curl, a1 = -c * 1.45, a2 = -c * 1.5, P1 = [.2, 6.6, 0], P2 = [0, 9.8, 0], R1 = mm(R, rz(a1)), p1 = add(h.p, mv(R, P1)); putB(0, R, [0, 0, 0], h.p); putB(1, R1, P1, p1); putB(2, mm(R1, rz(a2)), P2, add(p1, mv(R1, sub(P2, P1)))); const ty = m * c * 1.15, tr = [[Math.cos(ty), 0, -Math.sin(ty)], [0, 1, 0], [Math.sin(ty), 0, Math.cos(ty)]], T = [.5, 2, m * -2.4]; putB(3, mm(R, mm(tr, rz(-c * .95))), T, add(h.p, mv(R, T))); gl.uniform3f(U.uScale, 1, 1, m); gl.cullFace(s ? inn : out); M3(bone); go(bufs.hand) });
     gl.cullFace(out); if (!hull) gl.disable(gl.CULL_FACE);
     for (const q of L) { if (hull && q.kind !== 2 && q.kind !== 3) continue; putB(0, q.R, [0, 0, 0], q.at); gl.uniform4fv(U.uB, bone.subarray(0, 12)); gl.uniform3fv(U.uScale, q.sc); if (pass) { gl.uniform1i(U.uProp, q.kind); gl.uniform3fv(U.uOne, C[q.c]); gl.uniform1f(U.uGloss, q.c === 'steel' || q.c === 'iron' ? .6 : q.c === 'water' ? .8 : .15) } go(q.b) }
@@ -397,16 +421,19 @@ function createStage(canvas) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, SH, SH); gl.clear(gl.DEPTH_BUFFER_BIT); gl.uniformMatrix4fv(U.uVP, false, SM); gl.uniformMatrix4fv(U.uSM, false, SM); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3); people(p, L.filter(q => q.c !== 'mat' && q.kind < 4), U, false, 0); gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.bindTexture(gl.TEXTURE_2D, depth);
     const Q = gr.u, bl = new Float32Array(32); gl.useProgram(gr.p); p.blobs.slice(0, 8).forEach((b, i) => bl.set(b, i * 4)); gl.uniform1i(Q.uSh, 0); gl.uniformMatrix4fv(Q.uVP, false, VP); gl.uniformMatrix4fv(Q.uSM, false, SM); gl.uniform3f(Q.uC, mid[0], kit.mat ? -2.5 : 0, 0); gl.uniform4fv(Q.uBl, bl); gl.uniform3fv(Q.uShade, C.shade); gl.uniform1f(Q.uDeep, C.deep); gl.uniform2f(Q.uSize, w, h); gl.uniform3fv(Q.uLine, C.line); gl.uniform1f(Q.uMark, m.walk ? 1 : 0); gl.uniform1f(Q.uSlide, (t * 52) % 40); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.CULL_FACE); gl.depthMask(false); gl.bindVertexArray(fa); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.depthMask(true); gl.disable(gl.BLEND);
-    gl.useProgram(pr.p); gl.uniformMatrix4fv(U.uVP, false, VP); gl.uniform3fv(U.uCol, C.wear); gl.uniform3fv(U.uEdge, C.edge); gl.uniform3fv(U.uBand, C.band); gl.uniform3fv(U.uEye, eye); gl.uniform3fv(U.uL, ld); gl.uniform3f(U.uKey, .92, .85, .74); gl.uniform3f(U.uSky, .44, .47, .52); gl.uniform3f(U.uGround, .24, .19, .17);
-    people(p, L, U, true, 0); people(p, L, U, false, 1.25 * 2 * D / FOV / cssH); gl.bindVertexArray(null); return p }
+    gl.useProgram(pr.p); gl.uniformMatrix4fv(U.uVP, false, VP); gl.uniform3fv(U.uCol, C.wear); gl.uniform3fv(U.uHot, C.hot); gl.uniform3fv(U.uWarm, C.warm); gl.uniform1f(U.uShiny, PEOPLE[who].shiny || 0); gl.uniform3fv(U.uEdge, C.edge); gl.uniform3fv(U.uBand, C.band); gl.uniform3fv(U.uEye, eye); gl.uniform3fv(U.uL, ld); gl.uniform3f(U.uKey, .92, .85, .74); gl.uniform3f(U.uSky, .44, .47, .52); gl.uniform3f(U.uGround, .24, .19, .17);
+    people(p, L, U, true, 0); people(p, L, U, false, 1.25 * 2 * D / FOV / cssH);
+    if (THROUGH.has(m.id)) { gl.uniform1f(U.uThrough, .85); gl.uniform1f(U.uHull, 0); gl.uniform3f(U.uScale, 1, 1, 1); gl.uniform1i(U.uProp, 0); p.bones.forEach((b, i) => putB(i, ...b)); gl.uniform4fv(U.uB, bone); gl.disable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.bindVertexArray(bufs.body.a); gl.drawElements(gl.TRIANGLES, bufs.body.n, bufs.body.t, 0); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.uniform1f(U.uThrough, 0) }
+    gl.bindVertexArray(null); return p }
 
-  return { gl, setMove, draw, camera: () => cam,
-    look(view, colours) { const C = {}; for (const [k, v] of Object.entries(colours)) if (typeof v === 'string' || Array.isArray(v)) C[k] = lin(v); C.wear = new Float32Array([C.skin, C.shorts, C.shoes, C.hair, C.sole, C.shirt, C.tights].flat()); C.edge = colours.edge; C.shade = colours.shade; C.line = colours.line; C.deep = colours.deep; cam.col = C; cam.view = view; cam.asp = 0; cam.lo = Math.min(...cam.pts.map(p => p[0][0])); cam.hi = Math.max(...cam.pts.map(p => p[0][0])) },
+  return { gl, setMove, setWho, draw, camera: () => cam, spin, turned() { if (cam) cam.asp = 0 },
+    look(view, colours) { const C = {}; for (const [k, v] of Object.entries(colours)) if (typeof v === 'string' || Array.isArray(v)) C[k] = lin(v); C.wear = new Float32Array([C.skin, C.shorts, C.shoes, C.hair, C.sole, C.shirt, C.tights, C.trim, C.face, C.dark9, C.lip, C.eye].flat()); C.edge = colours.edge; C.shade = colours.shade; C.line = colours.line; C.deep = colours.deep; cam.col = C; cam.view = view; cam.asp = 0; cam.lo = Math.min(...cam.pts.map(p => p[0][0])); cam.hi = Math.max(...cam.pts.map(p => p[0][0])) },
     clear() { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT) } };
 }
 
 /* ---------- the figure ---------- */
-export async function createFigure({ files = {}, reduced = false, flat = false, onWake = null } = {}) {
+export async function createFigure({ files = {}, reduced = false, flat = false, onWake = null, who = 'mack' } = {}) {
+  let person = PEOPLE[who] ? who : 'mack', glide = 0;
   const library = new Map([...(files.strength?.moves || []), ...(files.engineMoves?.moves || [])].map(m => [m.id, m]));
   for (const [id, make] of Object.entries(OWN)) if (!library.has(id)) { const m = make(library); if (m) library.set(id, m); }
   const find = id => { const key = SAME[id] || BORROW[id] || id; return library.get(library.has(id) ? id : key) || null };
@@ -415,7 +442,7 @@ export async function createFigure({ files = {}, reduced = false, flat = false, 
   let cv = null, svg = null, el = null, stage = null, lost = false, broken = flat, tries = 0, dead = false, ro = null;
   let move = null, id = null, colours = null, effort = .5, start = null, from = 0, last = -1e9, real = 0, late = 0, scale = 1, held = -1, times = [], dirty = false, W = 0, H = 0, shown = '', cost = 0, drawn = 0;
 
-  function begin() { if (!CACHE || broken || dead || stage) return; try { cv ||= canvas(); if (el && cv.parentNode !== el) el.append(cv); stage = createStage(cv); if (!stage) broken = true; else if (move) { stage.setMove(solid(move)); stage.look(viewOf(move), colours) } } catch (e) { stage = null; if (!cv.getContext('webgl2')?.isContextLost()) { broken = true; console.warn('The figure is drawn flat:', e.message) } } dirty = true; onWake?.() }
+  function begin() { if (!CACHE || !BODIES[person] || broken || dead || stage) return; try { cv ||= canvas(); if (el && cv.parentNode !== el) el.append(cv); stage = createStage(cv, person); if (!stage) broken = true; else if (move) { stage.setMove(solid(move)); stage.look(viewOf(move), colours) } } catch (e) { stage = null; if (!cv.getContext('webgl2')?.isContextLost()) { broken = true; console.warn('The figure is drawn flat:', e.message) } } dirty = true; onWake?.() }
   function measure() { if (!el) return; W = el.clientWidth; H = el.clientHeight; dirty = true }
   function swap(kind) { if (shown === kind) return; shown = kind; if (cv) cv.style.display = kind === 'solid' ? 'block' : 'none'; if (svg) svg.style.display = kind === 'flat' ? 'block' : 'none' }
   function drawFlat(t) { if (!svg) { svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', VIEW); svg.setAttribute('preserveAspectRatio', 'xMidYMax meet'); svg.setAttribute('role', 'img'); svg.style.cssText = 'display:none;width:100%;height:100%' } if (svg.parentNode !== el) el.append(svg);
@@ -433,7 +460,7 @@ export async function createFigure({ files = {}, reduced = false, flat = false, 
     /** The drawing itself, for its name, its cues and the seconds one rep takes. */
     move: moveId => find(moveId),
     mount(target) { if (dead || !target) return api; el = target; if (cv) el.append(cv); if (svg) el.append(svg); ro?.disconnect(); if (globalThis.ResizeObserver) { ro = new ResizeObserver(measure); ro.observe(el) } measure(); return api },
-    show(moveId, opt = {}) { const m = find(moveId); if (dead || !m) { api.hide(); return false } const changed = m !== move, going = !changed && moveId === id && !opt.again; id = moveId; move = m; colours = coloursFor(opt.back); effort = clamp(opt.effort > 1 ? opt.effort / 10 : opt.effort ?? .5); last = -1e9; held = -1; times = reduced ? keyTimes(m) : []; if (!going) { start = null; from = opt.from || 0 }      // only the wall's colour changed: he carries on with the rep he is in
+    show(moveId, opt = {}) { const m = find(moveId); if (dead || !m) { api.hide(); return false } const changed = m !== move, going = !changed && moveId === id && !opt.again; id = moveId; move = m; colours = coloursFor(opt.back, person); if (changed) { glide = 0; if (stage) Object.assign(stage.spin, { yaw: 0, pit: 0, zoom: 1 }) } effort = clamp(opt.effort > 1 ? opt.effort / 10 : opt.effort ?? .5); last = -1e9; held = -1; times = reduced ? keyTimes(m) : []; if (!going) { start = null; from = opt.from || 0 }      // only the wall's colour changed: he carries on with the rep he is in
       /* a phone that took the context away while the app was in the background doesn't always hand it back: ask for a new one, a few times at most */
       if (lost && tries < 3) { tries++; const old = cv; cv = null; old?.remove(); lost = false; shown = '' }
       if (!stage) begin(); else { if (changed) stage.setMove(solid(m)); stage.look(viewOf(m), colours) } measure(); return true },
@@ -441,21 +468,34 @@ export async function createFigure({ files = {}, reduced = false, flat = false, 
     /** Call on every animation frame while he is on screen. Draws at most 30 times a second. True if it wants another call. */
     frame(now) { if (dead || !move || !el) return false; if (start === null) start = now - from * 1000; const u = Math.max(0, now - start) / 1000;
       if (reduced) { const i = Math.floor(u / HOLD) % times.length; if (i !== held || dirty) { held = i; paint(times[i], 0) } return true }
-      const gap = now - last; if (gap >= 0 && gap < STEP - 4 && !dirty) return true;
+      const gap = now - last; if (glide && stage) { stage.spin.yaw += glide * Math.min(50, Math.max(0, gap)); glide *= .9; if (Math.abs(glide) < 2e-5) glide = 0; stage.turned(); }
+      if (gap >= 0 && gap < STEP - 4 && !dirty) return true;
       /* if real frames keep arriving late, draw fewer pixels rather than lose the rhythm */
       const clock = performance.now(), lag = clock - real; if (gap > STEP * 1.7 && gap < 250 && lag > STEP * 1.7 && lag < 250) late++; else late = Math.max(0, late - .25); if (late > 15 && scale > .6) { scale = Math.max(.6, scale * .84); late = 0 }
       real = clock; last = now; paint(u, u); return true },
     /** Draw one exact moment of the move now, for tests and stills. */
     still(seconds) { if (move) paint(seconds, 0); return api },
+    /** Head and shoulders, for the little pictures of everyone (portraits.html). Standing still, turned this far round. */
+    portrait(yaw = .9, r = 15, lift = 0) { if (!stage || !move) return api; const p = poseOf(move, 0).head, c = stage.camera(); c.view = [yaw, .06]; c.on = [[p[0] + 1, p[1] - 1.5 + lift, p[2]], r]; Object.assign(stage.spin, { yaw: 0, pit: 0, zoom: 1 }); c.asp = 0; paint(0, 0); c.on = null; c.asp = 0; return api },
     /** True when what is on screen is out of date: he has just been sculpted, or the phone has given the graphics back */
     stale: () => !!move && dirty,
     /** Carry on from this many seconds into the move */
     seek(seconds) { from = seconds; start = null; return api },
     resize: measure,
-    stats: () => ({ kind: shown, move: id, cpuMs: cost, width: cv?.width || 0, height: cv?.height || 0, scale, drawn, sculptMs: CACHE?.ms || 0, slices: CACHE?.slices || 0, triangles: CACHE ? (CACHE.body.n + CACHE.hand.n * 2) / 3 : 0 }),
+    /** Turn him by hand: how far round and how far up, in radians, and how many times nearer. He stays as he was left until the move changes. */
+    turn(round = 0, up = 0, nearer = 1) { if (!stage || !move) return false; const s = stage.spin, [, base] = viewOf(move); glide = 0; s.yaw += round; s.pit = clamp(base + s.pit + up, .02, 1.35) - base; s.zoom = clamp(s.zoom * nearer, 1, 3); stage.turned(); dirty = true; onWake?.(); return true },
+    /** Let go while still turning: he carries on and slows down. radians a millisecond */
+    fling(speed) { if (!reduced) { glide = clamp(speed, -.012, .012); onWake?.() } },
+    /** Face him 'front', 'side' or 'back' to the screen, or null for the way this move is best seen */
+    face(way) { if (!stage || !move) return false; const [yaw] = viewOf(move), at = { front: PI / 2 - .12, side: 0, back: -PI / 2 + .12 }[way]; glide = 0; Object.assign(stage.spin, { yaw: at === undefined ? 0 : at - yaw, pit: 0, zoom: 1 }); stage.turned(); dirty = true; onWake?.(); return true },
+    spin: () => stage ? { ...stage.spin } : null,
+    /** Someone else shows the moves. Carved the first time, about a second on a phone. Whoever was there stays until then. */
+    async who(next) { if (!PEOPLE[next] || next === person || broken) return person; person = next; await sculpt(next); if (dead || person !== next) return person; if (!stage) begin(); else { stage.setWho(next); if (move) { colours = coloursFor(css(colours.back), person); stage.look(viewOf(move), colours) } dirty = true; onWake?.() } return person },
+    get person() { return person },
+    stats: () => ({ kind: shown, move: id, cpuMs: cost, width: cv?.width || 0, height: cv?.height || 0, scale, drawn, sculptMs: (CACHE?.ms || 0) + (BODIES[person]?.ms || 0), slices: (CACHE?.slices || 0) + (BODIES[person]?.slices || 0), triangles: CACHE && BODIES[person] ? (BODIES[person].n + CACHE.hand.n * 2) / 3 : 0 }),
     get canvas() { return cv },
     destroy() { if (dead) return; api.hide(); dead = true; ro?.disconnect(); if (cv) { cv.removeEventListener('webglcontextlost', onLost); cv.removeEventListener('webglcontextrestored', onBack); cv.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext(); cv.remove() } svg?.remove(); stage = null; cv = svg = el = null }
   };
-  api.ready = broken ? Promise.resolve(api) : sculpt().then(() => { begin(); return api }, () => { broken = true; return api });
+  api.ready = broken ? Promise.resolve(api) : sculpt(person).then(() => { begin(); return api }, () => { broken = true; return api });
   return api;
 }

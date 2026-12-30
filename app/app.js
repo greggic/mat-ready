@@ -12,7 +12,7 @@
    3. The app never talks. core/voice.js can, and is given nothing to talk with: only its bells, its count of three and its knocks are used. */
 
 import { kitFor, focusFor } from './brief.js';
-import { createEngine, createStore, attach, dayKey, addDays, shareExport, importFile, readOriginal } from '../core/engine.js';
+import { createEngine, createStore, attach, dayKey, addDays, daysBetween, shareExport, importFile, readOriginal } from '../core/engine.js';
 import { createCoach, viewOf } from '../core/voice.js';
 import { CHECKIN, FLAGS } from '../core/coach.js';
 import { loadWords, loadOf, kgOf } from '../core/app-bare/join.js';
@@ -22,6 +22,10 @@ import { marksFor, markInWords, COLOUR_WORDS } from './marks.js';
 import { createFollow } from './follow.js';
 import { sceneFrom, readStep } from './scene.js';
 import { createFigure } from './figure.js';
+import { PEOPLE, whoFor, picture } from './people.js';
+import { worked, inWords } from './muscles.js';
+import { turnable } from './turn.js';
+import { kept as notesKept, keep as keepNote, drop, send } from './tell.js';
 import { heatColour, textOn, ROOMS } from './heat.js';
 import { lead, lastLike, noteLaps, lapsToSave, leastWorked, records, blockSoFar } from './facts.js';
 
@@ -138,7 +142,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     closeMove(); counted = screen === 'live' && main.dataset.screen === 'ready' ? live?.scene ?? null : null; if (wall) { wall.destroy(); wall = null; } live = null; if (screen !== 'finish') over = null;
     const forge = ROOM[screen] === 'forge'; document.body.dataset.room = forge ? 'forge' : 'day'; theme(forge ? ROOMS.forge.field : ROOMS.day.field);
     const was = main.dataset.screen, scrolled = was === screen ? main.querySelector('.body')?.scrollTop || 0 : 0; main.dataset.screen = screen; if (was !== screen) { changedAt = now(); edit = null; fixOpen = false; }
-    main.replaceChildren(({ checkin, home, session: sessionScreen, pour: pourScreen, ready: liveScreen, live: liveScreen, finish: finishScreen, ended: endedScreen, saved: savedScreen, bells: bellsScreen, settings: settingsScreen }[screen])());
+    main.replaceChildren(({ checkin, home, session: sessionScreen, pour: pourScreen, ready: liveScreen, live: liveScreen, finish: finishScreen, ended: endedScreen, saved: savedScreen, bells: bellsScreen, settings: settingsScreen, tell: tellScreen }[screen])()); if (screen !== 'live') dress();
     if (screen === 'live' || screen === 'ready') { canvas.style.visibility = 'hidden'; stage = null; bell?.sleep(); paint(); poke(); return; }
     const b = main.querySelector('.body'); if (b && scrolled) b.scrollTop = scrolled;
     const inst = was !== screen, day = join.day(date).pos.day;
@@ -211,7 +215,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
       top: [tag() || h('span', { class: 'word' }, 'Mat ready'), h('nav', { 'aria-label': 'Screens' }, button('Your bells', () => go('bells')), button('Settings', () => go('settings')))],
       body: [notices(d), h('p', { class: 'when' }, d.over ? dateText(date) : `${dateText(date)}. Week ${d.pos.week + 1} of ${join.weeks}`), title(name, { class: name.length > 20 ? 'long' : null }),
         can && h('p', { id: 'version', class: 'meta' }, d.version !== 'full' && !d.planEasy && `${VERSION[d.version]}. `, h('b', {}, `${d.minutes} minutes`), `. ${effortWords(d.effort, d.session?.type)}`),
-        h('p', { id: 'why' }, d.over && !logged.length ? 'You have done the plan. Every mark is on your bells.' : why, moved(w) && !d.over && [' ', button('Why the week moved', () => { const p = root.querySelector('.dayline'); p.classList.remove('auto'); p.scrollIntoView({ block: 'nearest' }); }, { class: 'move why' })]), !can && d.notes.map(n => h('p', {}, n)), d.classToday && !logged.length && classForm(), !d.over && week(w), small.length > 0 && h('div', { class: 'small' }, small)],
+        h('p', { id: 'why' }, d.over && !logged.length ? 'You have done the plan. Every mark is on your bells.' : why, moved(w) && !d.over && [' ', button('Why the week moved', () => { const p = root.querySelector('.dayline'); p.classList.remove('auto'); p.scrollIntoView({ block: 'nearest' }); }, { class: 'move why' })]), !can && d.notes.map(n => h('p', {}, n)), d.classToday && !logged.length && classForm(), !d.over && week(w), can && picker(), small.length > 0 && h('div', { class: 'small' }, small)],
       foot: can ? [button('Get ready', () => go('session'), { class: 'main', disabled: !canStart(), onpointerdown: () => bell?.heat(.55), onpointerleave: () => { if (screen === 'home') bell?.heat(0); } })] : [button(mine ? 'See your mark' : 'Your bells', () => { go('bells'); if (mine) pick(mine.id); }, { class: 'side wide' })],
     });
   }
@@ -241,6 +245,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
       bellSpace: false, top: [backTo(), tag()],
       body: [h('p', { class: 'when' }, `${VERSION[d.version]}, ${d.minutes} minutes. ${effortWords(d.effort, d.session?.type)}`), title(d.session.name), h('div', { class: 'brief' }, h('section', { class: 'focus' }, h('h2', {}, 'Today’s focus'), h('b', {}, focus.what), h('p', {}, focus.think)),
         h('section', {}, h('h2', {}, 'What you need'), h('ul', { class: 'kit' }, kitFor(d.segments, plan.moves).map(k => h('li', {}, k))))),
+        h('p', { class: 'folkline' }, `${PEOPLE[whoNow()].name} is showing you the moves today. `, button('Change', openPeople, { class: 'quiet', 'aria-label': 'Change who shows you the moves' })),
         !isPlain(d) && h('p', { id: 'why' }, d.why), d.notes.map(n => h('p', {}, n)),
         d.weights.length > 0 && [h('h2', {}, 'Your weights'), h('ul', { class: 'weights' }, d.weights.map(weightLine))],
         d.alt && [h('h2', {}, 'Machine'), h('div', { class: 'opts n3 alone' }, d.alt.slice().sort().map(a => h('label', {}, h('input', { type: 'radio', name: 'machine', value: a, checked: a === d.alt[0], onchange: () => { store.set('machine', a); show(); } }), h('span', {}, join.name(a)))))],
@@ -259,17 +264,44 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   }
   const safety = () => h('ul', { class: 'plainlist' }, plan.safety.map(s => h('li', {}, s)));
 
+  /* ---------- who shows him the moves ---------- */
+  /** The one he has chosen, or whoever fits today: how he feels and how hard the session is */
+  const forToday = () => { const d = join.day(date, { atMost }); return whoFor({ effort: d.effort, version: d.version, type: d.session?.type, turn: daysBetween(plan.start, date) }); };
+  const whoNow = () => { const w = store.get('who', 'auto'); return PEOPLE[w] ? w : forToday(); };
+  const dress = () => { figure?.who?.(whoNow())?.catch?.(() => {}); };
+  /** Everyone in a row of little pictures. big: the page of its own, where they fill the width instead of sliding */
+  function cast(after, big = false) {
+    const w = store.get('who', 'auto'), chosen = PEOPLE[w] ? w : 'auto', today1 = whoNow();
+    const one = (v, label, inside) => h('label', { class: v === today1 ? 'on' : null, 'data-who': v }, h('input', { type: 'radio', name: 'who', value: v, checked: v === chosen, 'aria-label': label, onchange: () => { store.set('who', v); dress(); const now1 = whoNow(); for (const l of row.children) l.classList.toggle('on', l.dataset.who === now1); after(); } }), h('span', {}, inside));
+    const row = h('div', { class: `cast${big ? ' big' : ''}`, role: 'radiogroup', 'aria-label': 'Who shows you the moves' }, one('auto', `Match the day. Today that is ${PEOPLE[forToday()].name}`, h('b', {}, 'Match the day')), Object.entries(PEOPLE).map(([k, p]) => one(k, p.name, [h('img', { src: picture(k), alt: '', width: 88, height: 88, decoding: 'async' }), h('b', {}, p.name)])));
+    return row;
+  }
+  /** On the start screen: tap a face and that is who shows you today */
+  const picker = () => { const line = h('p', { class: 'castline', role: 'status' }), row = cast(() => fill()), fill = () => { const p = PEOPLE[whoNow()]; line.replaceChildren(h('b', {}, p.name + '. '), h('span', {}, p.about)); }; fill(); requestAnimationFrame(() => { const on = row.querySelector('input:checked')?.parentNode; if (on && on !== row.firstChild) row.scrollLeft = on.offsetLeft - (row.clientWidth - on.offsetWidth) / 2; }); return h('section', { class: 'fighters' }, row, line); };
+  function openPeople() {
+    const about = h('p', { id: 'folk-about', role: 'status' }), tell = () => { const w = store.get('who', 'auto'), p = PEOPLE[whoNow()]; about.replaceChildren(PEOPLE[w] ? '' : 'Someone loud on a hard day, someone gentle on an easy one. Today: ', h('b', {}, p.name + '. '), p.about); };
+    tell();
+    openPicture('goblet', 'Who shows you the moves', 'folk', [h('h2', {}, 'Who shows you the moves?'), about, cast(tell, true)], () => show());
+  }
+
   /* ---------- how to do a move ---------- */
+  /** The two colours on the figure, in words */
+  const works = m => { const w = worked(m), line = (cls, t, l) => l.length > 0 && h('li', { class: cls }, h('i', { 'aria-hidden': 'true' }), h('span', {}, h('b', {}, t + ' '), inWords(l).join(', ').toLowerCase().replace(/^./, c => c.toUpperCase()))); return w.main.length + w.help.length > 0 && h('ul', { class: 'works', role: 'list' }, line('main-m', 'Working:', w.main), line('help', 'Helping:', w.help)); };
   /** Form and posture, breathing, what goes wrong and when to stop: the same words in the workout and out of it */
   function formTips(id) {
     const d = drawing(id), m = d.move, line = (t, x) => x && h('p', {}, h('b', {}, t + ' '), x); if (!m) return [];
-    return [h('h2', {}, join.name(id)), d.standIn && h('p', {}, `Nearest drawing we have: ${m.name.toLowerCase()}.`),
+    return [h('h2', {}, join.name(id)), d.standIn && h('p', {}, `Nearest drawing we have: ${m.name.toLowerCase()}.`), works(m),
       h('ol', {}, (plan.moves[id]?.cues || m.cues || []).map(c => h('li', {}, c))), line('Breathe:', m.breathe), m.hard && h('p', {}, plan.safety[0]), line('Watch for:', m.mistake), line('Stop if:', m.stop && m.stop.replace(/^stop if (.)/i, (_, c) => c.toUpperCase())), line('Easier:', m.easier)];
   }
   function openMove(id) {
-    if (!drawing(id).move) return; closeMove();
-    const back = heatColour(POUR), pic = h('div', { class: 'pic', style: `background:${back};color:${textOn(back)}` }), from = document.activeElement;
-    showing = h('div', { class: 'show', role: 'dialog', 'aria-modal': 'true', 'aria-label': join.name(id), onkeydown: e => { if (e.key === 'Escape') closeMove(); } }, pic, h('div', { class: 'words' }, tag(), formTips(id)), h('div', { class: 'foot' }, button('Close', closeMove, { class: 'main' })));
+    if (!drawing(id).move) return; openPicture(id, join.name(id), '', formTips(id));
+  }
+  /** The figure doing a move, big, to turn round by hand, with words under it */
+  function openPicture(id, label, kind, words, after = null) {
+    closeMove(); dress();
+    const back = heatColour(POUR), pic = h('div', { class: 'pic', style: `background:${back};color:${textOn(back)}` }, h('div', { class: 'turner' }), h('span', { class: 'how' }, 'Drag to turn'), h('div', { class: 'ways', role: 'group', 'aria-label': 'Which side to see' }, ['Front', 'Side', 'Back'].map(w => button(w, () => figure?.face(w.toLowerCase()))))), from = document.activeElement;
+    turnable(pic.firstChild, () => figure);
+    showing = h('div', { class: `show ${kind}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': label, onkeydown: e => { if (e.key === 'Escape') closeMove(); } }, pic, h('div', { class: 'words' }, tag(), words), h('div', { class: 'foot' }, button(after ? 'Done' : 'Close', () => { closeMove(); after?.(); }, { class: 'main' })));
     showing.from = from; showing.behind = main.firstChild; showing.behind.inert = true; main.append(showing); bell?.sleep(); if (figure) { figure.mount(pic); figure.show(id, { back, effort: .5 }); } showing.querySelector('.main').focus({ preventScroll: true }); poke();
   }
   function closeMove() { if (!showing) return; const from = showing.from; showing.behind.inert = false; showing.remove(); showing = null; figure?.hide(); if (stage) bell?.wake(); if (from?.isConnected) from.focus({ preventScroll: true }); poke(); }
@@ -330,7 +362,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   function sizeWall() {
     if (!live) return; const e = edges(), top = Math.max(0, e.t - live.el.getBoundingClientRect().top), bar = over ? 0 : 48;
     live.top.style.paddingTop = top + 'px'; const inset = { top: top + bar, right: e.r, left: e.l, bottom: over ? e.b : 0 };
-    if (!look?.wall) return; if (!wall) { wall = look.wall(live.wall, { reduced: less(), figure: () => figure, inset, onTips: () => tips(), after: counted }); counted = null; } else wall.resize(inset);
+    if (!look?.wall) return; if (!wall) { wall = look.wall(live.wall, { reduced: less(), figure: () => figure, inset, onTips: () => tips(), after: counted, hint: !store.get('turned', false), onTurn: () => store.set('turned', true) }); counted = null; } else wall.resize(inset);
   }
   function sceneNow(s) {
     let ahead = null;
@@ -476,7 +508,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
       body: [title('Saved'), h('p', { id: 'saved' }, `${e.name}, ${clockText(e.seconds)}${e.effort ? `, effort ${e.effort}` : ''}.`),
         last.next.length > 0 && [h('h2', {}, 'Next time'), h('ul', { class: 'plainlist next' }, moved.map(n => h('li', {}, h('b', {}, n.name), ': ' + n.why)), same.length > 0 && h('li', {}, h('b', {}, 'Same weight again'), `: ${same.map(n => `${n.name} ${loadWords(n.load)}`).join(', ')}. The plan sets the reps.`))],
         words.length > 0 && [h('h2', {}, 'What your mark says'), h('div', { class: 'says' }, words.map(t => h('p', {}, t)))]],
-      foot: [button('Done', () => go('home'), { class: 'main' })],
+      foot: [button('Tell us how it went', () => go('tell'), { class: 'side' }), button('Done', () => go('home'), { class: 'main' })],
     });
   }
 
@@ -556,6 +588,19 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   hands(canvas);
 
   /* ---------- settings ---------- */
+  /* ---------- what he thinks of it ---------- */
+  let draft = '', told = '';
+  function tellScreen() {
+    const notes = notesKept(store), v = shell.state.version, e = store.sessions({ done: true }).filter(x => x.day === today()).pop();
+    const box = h('textarea', { id: 'tell', 'aria-label': 'What you think of it', placeholder: 'What was good? What was not? What is missing?', oninput: () => { draft = box.value; } }); box.value = draft;
+    const add = () => { if (!draft.trim()) return false; keepNote(store, { at: now(), day: today(), words: draft.trim(), after: e ? `after ${e.name}${e.effort ? `, effort ${e.effort}` : ''}` : '' }); draft = ''; return true; };
+    const go2 = async () => { add(); const l = notesKept(store).filter(n => !n.sent); if (!l.length) { told = 'Write something first.'; return show(); } const how = await send(store, l, v); told = { shared: 'Sent.', copied: 'Copied. Now paste it into a message.', stopped: 'Not sent. It is kept here until you send it.', failed: 'It could not be sent or copied. It is kept here.' }[how]; if (screen === 'tell') show(); };
+    const words = told; told = '';
+    return page('tell', { bellSpace: false, top: [backTo(), tag()],
+      body: [title('Tell us'), h('p', {}, 'Say it how you like. Send opens your phone’s Share list, so you choose who gets it. Nothing goes anywhere by itself.'), box, words && h('p', { role: 'status' }, h('b', {}, words)),
+        notes.length > 0 && [h('h2', {}, 'What you have written'), h('ul', { class: 'notes' }, notes.slice().reverse().map(n => h('li', {}, h('p', { class: 'when' }, `${dateText(n.day)}${n.after ? `, ${n.after}` : ''}. ${n.sent ? 'Sent' : 'Not sent yet'}`), h('p', {}, n.words), button('Delete', () => { drop(store, n.at); show(); }, { class: 'quiet', 'aria-label': `Delete the note from ${dateText(n.day)}` }))))]],
+      foot: [button('Keep for later', () => { told = add() ? 'Kept on this phone.' : 'Write something first.'; show(); }, { class: 'side' }), button('Send', go2, { class: 'main' })] });
+  }
   function settingsScreen() {
     const kept = store.get('classes'), c = { from: kept?.from || null, days: Array.isArray(kept?.days) ? kept.days : [] }, help = shell.install.help();
     const box = (words, on, set) => h('label', { class: 'tick' }, h('input', { type: 'checkbox', checked: on, onchange: e => { set(e.target.checked); show(); } }), h('span', {}, words));
@@ -571,6 +616,8 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
         h('h2', {}, 'Class days'), h('p', {}, 'On these days the class is your session.'), h('div', { class: 'opts n7' }, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n, i) => h('label', {}, h('input', { type: 'checkbox', name: 'class', value: i, checked: c.days.includes(i), onchange: e => { store.set('classes', { from: c.from || date, days: e.target.checked ? [...c.days, i] : c.days.filter(x => x !== i) }); show(); } }), h('span', {}, n)))),
         h('h2', {}, 'Swings'), box('Someone has shown me how to swing a kettlebell', store.get('swingShown', false), x => store.set('swingShown', x)), h('p', {}, plan.safety[2]),
         h('h2', {}, 'Keep yourself safe'), safety(),
+        h('h2', {}, 'Who shows you the moves'), h('p', {}, PEOPLE[store.get('who', 'auto')] ? `${PEOPLE[store.get('who')].name}, every time.` : `Someone who fits the day. Today, ${PEOPLE[whoNow()].name}.`), h('div', { class: 'row' }, button('Choose', openPeople)),
+        h('h2', {}, 'Tell us what you think'), h('p', {}, 'What is good, what is not, what is missing.'), h('div', { class: 'row' }, button('Write it down', () => go('tell'))),
         help.needed && [h('h2', {}, 'Put it on your Home Screen'), installHelp(help)],
         h('h2', {}, 'This app'), h('p', {}, `${{ ready: 'Works with no signal.', starting: 'Getting ready to work with no signal.', failed: 'Not saved for no signal yet. It keeps trying.', unsupported: 'This browser cannot save it for no signal.', off: 'Working copy: always needs the computer it runs on.' }[v.offline] || ''}${v.version ? ` Version ${v.version}.` : ''}`), h('div', { class: 'row' }, button('Look for a new version', async e => { const b = e.target; await shell.updates.check?.(); if (screen === 'settings') put(b, shell.state.update === 'ready' ? 'There is one. Use it from home' : 'You have the newest'); }))],
     });
@@ -619,7 +666,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   win.addEventListener('resize', resized); page0.addEventListener('visibilitychange', seen);
   const offShell = shell.on('change', () => { if (screen === 'home') show(); });
   /* The figure takes most of a second to sculpt, so it begins once the first screen is up. Until it is ready the flat drawing stands in. */
-  const getFigure = async () => { if (look?.figure && !figure && !gone) { const f = await look.figure({ files: { strength: files.strength, engineMoves: files.engineMoves }, reduced: less(), onWake: poke }); if (gone) f.destroy(); else { figure = f; if (live) { poke(); if (engine.state().segment) paint(); } } } return figure; };
+  const getFigure = async () => { if (look?.figure && !figure && !gone) { const f = await look.figure({ files: { strength: files.strength, engineMoves: files.engineMoves }, reduced: less(), onWake: poke, who: whoNow() }); if (gone) f.destroy(); else { figure = f; if (live) { poke(); if (engine.state().segment) paint(); } } } return figure; };
   let gone = false; const later = look?.figure && setTimeout(() => getFigure().catch(e => console.warn('No figure', e)), still ? 0 : 900);
 
   /* ---------- opening: a session the phone closed comes first ---------- */
