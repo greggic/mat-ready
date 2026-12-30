@@ -15,7 +15,8 @@ import { kitFor, focusFor } from './brief.js';
 import { createEngine, createStore, attach, dayKey, addDays, shareExport, importFile, readOriginal } from '../core/engine.js';
 import { createCoach, viewOf } from '../core/voice.js';
 import { CHECKIN, FLAGS } from '../core/coach.js';
-import { createJoin, loadWords, loadOf, kgOf } from '../core/app-bare/join.js';
+import { loadWords, loadOf, kgOf } from '../core/app-bare/join.js';
+import { joinFrom } from './begin.js';
 import { createBell, effortColour } from './bell.js';
 import { marksFor, markInWords, COLOUR_WORDS } from './marks.js';
 import { createFollow } from './follow.js';
@@ -69,8 +70,8 @@ export async function loadFiles(base = import.meta.url) {
 
 const REAL = { bell: createBell, wall: createFollow, figure: createFigure };
 
-export async function startApp({ root, files, shell, now = () => Date.now(), storage, win = window, voice: givenVoice, look = REAL, still = false, mute = false, demo = false, reduced } = {}) {
-  const store = createStore({ storage, now, ...(demo ? { key: 'matready-demo' } : {}) }), engine = createEngine({ now }), join = createJoin({ ...files, store }), plan = join.plan;
+export async function startApp({ root, files, shell, now = () => Date.now(), storage, win = window, voice: givenVoice, look = REAL, still = false, mute = false, demo = false, reduced, began } = {}) {
+  const store = createStore({ storage, now, ...(demo ? { key: 'matready-demo' } : {}) }), engine = createEngine({ now }), join = joinFrom({ files, store, now, began }), plan = join.plan;
   /* When each move of a circuit was finished. Kept inside the session's own notes, so it is saved with the run and is still there after a reload.
      Asked for before attach(), or the copy kept on every change would be one move behind. */
   engine.on('change', () => { const s = engine.state(); if (s.circuit && (s.status === 'running' || s.status === 'paused')) s.meta.laps = noteLaps(s.meta.laps, s); });
@@ -219,8 +220,8 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   /* Six days, each a block that fills with the colour of its mark once it is done. A missed day is only an empty one. */
   function week(w) {
     const line = h('p', { class: 'dayline auto', 'aria-live': 'polite' }), words = x => `${x.name}: ${x.title || (x.status === 'class' ? 'class' : 'day off')}${{ done: ', done', missed: ', not done' }[x.status] || ''}.`; put(line, moved(w));
-    const days = w.days.slice(0, 6).map(x => { const got = doneOn(x.date).map(e => markFor(e.id)).find(Boolean), b = button('', () => { line.classList.remove('auto'); put(line, words(x)); for (const q of box2.children) q.setAttribute('aria-pressed', q === b); if (got) { go('bells'); pick(got.id); } }, { class: x.status, 'aria-label': words(x), 'aria-current': x.isToday ? 'date' : null, style: x.status === 'done' ? `--mark:${effortColour(got?.effort)}` : null }); b.append(h('span', {}, x.name.slice(0, 3)), h('i')); return b; });
-    const box2 = h('div', { class: 'week', role: 'group', 'aria-label': 'This week' }, days); return [box2, line];
+    const days = w.days.filter(x => x.date < addDays(w.days[w.days.length - 1].date, w.days.length > 1 ? 0 : 1)).map(x => { const got = doneOn(x.date).map(e => markFor(e.id)).find(Boolean), b = button('', () => { line.classList.remove('auto'); put(line, words(x)); for (const q of box2.children) q.setAttribute('aria-pressed', q === b); if (got) { go('bells'); pick(got.id); } }, { class: x.status, 'aria-label': words(x), 'aria-current': x.isToday ? 'date' : null, style: x.status === 'done' ? `--mark:${effortColour(got?.effort)}` : null }); b.append(h('span', {}, x.name.slice(0, 3)), h('i')); return b; });
+    const box2 = h('div', { class: 'week', style: `--n:${days.length}`, role: 'group', 'aria-label': 'This week' }, days); return [box2, line];
   }
   function classForm() {
     const f = h('form', { class: 'class', onsubmit: e => { e.preventDefault(); const d = new FormData(f); join.logClass(date, { minutes: +d.get('minutes') || 60, effort: +d.get('effort') || null }); show(); } },

@@ -97,7 +97,7 @@ export function lead(s, last, laps) {
 /* ---------- reading a saved session ---------- */
 
 const weeksOf = plan => Math.max(...plan.blocks.flatMap(b => b.weeks));
-const calendar = plan => Array.from({ length: weeksOf(plan) * 7 }, (_, i) => ({ date: addDays(plan.start, i), week: Math.floor(i / 7), session: plan.sessions[`w${Math.floor(i / 7) + 1}d${i % 7 + 1}`] })).filter(x => x.session);
+const calendar = (plan, start = plan.start) => Array.from({ length: weeksOf(plan) * 7 }, (_, i) => ({ date: addDays(start, i), week: Math.floor(i / 7), session: plan.sessions[`w${Math.floor(i / 7) + 1}d${i % 7 + 1}`] })).filter(x => x.session);
 /* The app keeps his sets, and a class keeps none because it has none. A session from the old app says only that it was done. */
 const readable = e => Array.isArray(e.circuits) ? Array.isArray(e.sets) : !!e.coach;
 const planSegment = (e, plan, id) => { const s = plan.sessions[e.key]; return s && [...s.segments, ...(s.short || [])].find(x => x.id === id); };
@@ -142,7 +142,7 @@ const tally = (sets, by) => { const t = new Map(); for (const [move, n] of sets)
     was the main one in something planned is named. The plan never sets out to work the ones that only help, such as the side ribs.
     week is join.week(today). Leave it out and a missed lifting day that has moved is not known about, so the next day named can be wrong. */
 export function leastWorked(entries, plan, moves, today, week) {
-  const all = sessionsIn(entries).filter(e => e.day >= plan.start && e.day <= today), days = calendar(plan), end = days[days.length - 1].date;
+  const start = plan.start, all = sessionsIn(entries).filter(e => e.day >= start && e.day <= today), days = calendar(plan), end = days[days.length - 1].date;
   if (!all.length || today > end) return [];
   const began = all[0].day; if (daysBetween(began, today) < 7) return [];
   const from = [addDays(today, 1 - WINDOW), began].sort().pop(), mine = all.filter(e => e.day >= from), here = mine.some(e => e.day === today);
