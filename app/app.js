@@ -17,6 +17,7 @@ import { createCoach, viewOf } from '../core/voice.js';
 import { CHECKIN, FLAGS } from '../core/coach.js';
 import { loadWords, loadOf, kgOf } from '../core/app-bare/join.js';
 import { joinFrom } from './begin.js';
+import { finishWith, reaches, onlyStretch, BLOCK as STRETCH } from './stretch.js';
 import { createBell, effortColour } from './bell.js';
 import { marksFor, markInWords, COLOUR_WORDS } from './marks.js';
 import { createFollow } from './follow.js';
@@ -24,6 +25,7 @@ import { sceneFrom, readStep } from './scene.js';
 import { createFigure } from './figure.js';
 import { PEOPLE, whoFor, picture } from './people.js';
 import { worked, inWords } from './muscles.js';
+import { anatomy } from './anatomy.js';
 import { turnable } from './turn.js';
 import { kept as notesKept, keep as keepNote, drop, send } from './tell.js';
 import { heatColour, textOn, ROOMS } from './heat.js';
@@ -35,6 +37,7 @@ const at12 = d => new Date(d + 'T12:00:00');
 const dateText = d => at12(d).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' }), shortDate = d => at12(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const longText = s => s >= 3600 ? hoursText(Math.round(s / 60)) : clockText(s);
 const hoursText = m => m < 60 ? `${m} minutes` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
+const awayText = s => s < 60 ? some(Math.round(s), 'second') : s < 3600 ? `${some(Math.floor(s / 60), 'minute')}${Math.round(s % 60) ? ` ${some(Math.round(s % 60), 'second')}` : ''}` : hoursText(Math.round(s / 60));
 const some = (n, one, many = one + 's') => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
 const VERSION = { full: 'Full session', eased: 'Easier version', min: 'Ten minute version', rest: 'Rest' };
 const HARD = ['', 'very easy', 'very easy', 'easy', 'easy enough', 'steady', 'working', 'hard', 'very hard', 'nearly everything', 'everything you had'];
@@ -236,11 +239,11 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   /* ---------- what is in it ---------- */
   /* The figure has a kickstand deadlift of its own, which the move files do not */
   const drawing = id => { const d = join.drawing(id), own = d.standIn && figure?.move && !figure.borrowed(id) ? figure.move(id) : null; return own ? { move: own, standIn: false } : d; };
-  const moveButton = (id, words) => join.drawing(id).move ? button(words ?? join.name(id), () => openMove(id), { class: 'move' }) : h('span', { class: 'move' }, words ?? join.name(id));
+  const moveButton = (id, words, stretch) => join.drawing(id).move ? button(words ?? join.name(id), () => openMove(id, stretch), { class: 'move' }) : h('span', { class: 'move' }, words ?? join.name(id));
   function sessionScreen() {
     const d = join.day(date, { atMost }); if (!d.segments) { screen = 'home'; return home(); }
     const groups = []; for (const s of d.segments) { const g = groups[groups.length - 1]; g && g.name === s.block && !s.items ? g.list.push(s) : groups.push({ name: s.block, list: [s] }); }
-    const focus = focusFor(d), step = s => h('li', {}, h('span', { class: 'time' }, clockText(s.seconds)), h('div', {}, s.move ? moveButton(s.move) : h('span', { class: 'move' }, s.kind === 'rest' ? 'Rest' : s.block), s.text && h('p', {}, s.text)));
+    const focus = focusFor(d), step = s => h('li', {}, h('span', { class: 'time' }, clockText(s.seconds)), h('div', {}, s.move ? moveButton(s.move, undefined, s.block === STRETCH || undefined) : h('span', { class: 'move' }, s.kind === 'rest' ? 'Rest' : s.block), s.text && h('p', {}, s.text)));
     return page('session', {
       bellSpace: false, top: [backTo(), tag()],
       body: [h('p', { class: 'when' }, `${VERSION[d.version]}, ${d.minutes} minutes. ${effortWords(d.effort, d.session?.type)}`), title(d.session.name), h('div', { class: 'brief' }, h('section', { class: 'focus' }, h('h2', {}, 'Today’s focus'), h('b', {}, focus.what), h('p', {}, focus.think)),
@@ -285,16 +288,16 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   }
 
   /* ---------- how to do a move ---------- */
-  /** The two colours on the figure, in words */
-  const works = m => { const w = worked(m), line = (cls, t, l) => l.length > 0 && h('li', { class: cls }, h('i', { 'aria-hidden': 'true' }), h('span', {}, h('b', {}, t + ' '), inWords(l).join(', ').toLowerCase().replace(/^./, c => c.toUpperCase()))); return w.main.length + w.help.length > 0 && h('ul', { class: 'works', role: 'list' }, line('main-m', 'Working:', w.main), line('help', 'Helping:', w.help)); };
+  /** The muscles: a picture of them, and the same in words. What a move works, or what a stretch stretches */
+  const works = (m, stretch) => { const w = stretch ? reaches(m.id) : worked(m), line = (cls, t, l) => l.length > 0 && h('li', { class: cls }, h('i', { 'aria-hidden': 'true' }), h('span', {}, h('b', {}, t + ' '), inWords(l).join(', ').toLowerCase().replace(/^./, c => c.toUpperCase()))); return w.main.length + w.help.length > 0 && [anatomy(w, stretch ? 'Stretches' : 'Works'), h('ul', { class: 'works', role: 'list' }, line('main-m', stretch ? 'Stretches:' : 'Working:', w.main), line('help', stretch ? 'And a little:' : 'Helping:', w.help))]; };
   /** Form and posture, breathing, what goes wrong and when to stop: the same words in the workout and out of it */
-  function formTips(id) {
+  function formTips(id, stretch = onlyStretch(id)) {
     const d = drawing(id), m = d.move, line = (t, x) => x && h('p', {}, h('b', {}, t + ' '), x); if (!m) return [];
-    return [h('h2', {}, join.name(id)), d.standIn && h('p', {}, `Nearest drawing we have: ${m.name.toLowerCase()}.`), works(m),
+    return [h('h2', {}, join.name(id)), d.standIn && h('p', {}, `Nearest drawing we have: ${m.name.toLowerCase()}.`), works(m, stretch && !!reaches(m.id)),
       h('ol', {}, (plan.moves[id]?.cues || m.cues || []).map(c => h('li', {}, c))), line('Breathe:', m.breathe), m.hard && h('p', {}, plan.safety[0]), line('Watch for:', m.mistake), line('Stop if:', m.stop && m.stop.replace(/^stop if (.)/i, (_, c) => c.toUpperCase())), line('Easier:', m.easier)];
   }
-  function openMove(id) {
-    if (!drawing(id).move) return; openPicture(id, join.name(id), '', formTips(id));
+  function openMove(id, stretch) {
+    if (!drawing(id).move) return; openPicture(id, join.name(id), '', formTips(id, stretch));
   }
   /** The figure doing a move, big, to turn round by hand, with words under it */
   function openPicture(id, label, kind, words, after = null) {
@@ -310,7 +313,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   /* In the workout the tips come in under him while he carries on, and so does the clock. They go when a different move comes up. */
   let tipsFor = null, tipsNote = '', counted = null;
   const noteNow = () => { const s = live?.scene?.was || live?.scene; return s && !s.figure?.ahead ? s.note || '' : ''; };      // what today's plan says about the step he is on
-  function fillTips(same) { tipsNote = tipsFor ? noteNow() : ''; wall?.tips(tipsFor ? h('div', {}, formTips(tipsFor), tipsNote && h('p', {}, h('b', {}, 'Today: '), tipsNote)) : null, { same }); }
+  function fillTips(same) { tipsNote = tipsFor ? noteNow() : ''; wall?.tips(tipsFor ? h('div', {}, formTips(tipsFor, engine.state().segment?.block === STRETCH || undefined), tipsNote && h('p', {}, h('b', {}, 'Today: '), tipsNote)) : null, { same }); }
   function tips(id = tipsFor ? null : live?.scene?.figure?.id) { tipsFor = id || null; fillTips(false); if (live && !over && id !== null) paint(); poke(); }
   function liveScreen() {
     tipsFor = null; const l = live = { wall: h('div', { class: 'wall' }), left: h('span', { class: 'left' }), bar: h('i'), note: h('p', { role: 'status' }), step: h('p', { class: 'step' }), weight: h('div', { class: 'weight' }) };
@@ -321,7 +324,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
       frame();
     }, { class: 'pause' });
     l.tips = button('Form tips', () => tips(), { class: 'tips' }); l.back = button('Back', goBack, { class: 'back' }); l.skip = button('Skip this part', () => { engine.skip(); frame(); });
-    l.rewind = button('Go back to where I was', rewind, { hidden: true }); l.all = button('I did it all', didAll, { hidden: true }); l.toast = h('div', { class: 'toast', hidden: true }, l.note, l.rewind, l.all);
+    l.rewind = button('Go back to where I was', rewind, { hidden: true }); l.all = button('I did it all', didAll, { hidden: true }); l.seen = button('OK, got it', putAway, { class: 'seen' }); l.toast = h('div', { class: 'toast', hidden: true }, l.note, l.rewind, l.all, l.seen);
     l.ask = h('div', { class: 'toast ask', hidden: true, role: 'group', 'aria-label': 'How many more could you have done?' }, l.asks = h('p', {}, ''), h('div', { class: 'three' }, [['0 to 2', -1], ['3 or 4', 0], ['5 or more', 1]].map(([t, by]) => button(t, () => answer(by)))));
     l.end = button('End', () => { if (screen === 'ready') return notReady(); if (engine.askEnd() === 'armed') { l.armed = now() + 4000; paint(); } }, { class: 'end' });
     l.sound = button(SOUND[voice.level], () => { voice.setLevel(voice.level === 'silent' ? 'sounds' : 'silent'); put(l.sound, SOUND[voice.level]); }, { class: 'sound' });
@@ -380,7 +383,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     const armed = l.armed > now(); put(l.end, armed ? 'Tap again to end' : ready ? 'Cancel' : 'End'); l.end.classList.toggle('armed', armed);
     put(l.pause, ready ? 'Not yet' : paused ? 'Carry on' : 'Pause'); put(l.main, ready ? 'Go now' : c ? 'Done' : setWithRest(s) && rested !== s.index ? 'Done, rest' : s.next ? resting ? 'Skip the rest' : 'Next' : 'Finish');
     l.main.disabled = !(s.status === 'running' || ready); l.main.hidden = paused; l.back.hidden = paused || ready;
-    if (message && message === leaving?.words && now() - leaving.at >= 4000) message = ''; l.skip.hidden = !c; l.rewind.hidden = !s.canRewind; l.all.hidden = !(paused && s.meta.ranOn); const q0 = asked(s); l.ask.hidden = !q0; if (q0) put(l.asks, q0.i === s.index ? 'How many more could you have done?' : `${join.name(q0.x.move)}: how many more could you have done?`); put(l.note, message); l.toast.hidden = !message && !s.canRewind && l.all.hidden; l.more.hidden = !paused;
+    if (message && message === leaving?.words && now() - leaving.at >= 4000) message = ''; l.skip.hidden = !c; l.rewind.hidden = !s.canRewind; l.all.hidden = !(paused && s.meta.ranOn); l.seen.hidden = !l.all.hidden; const q0 = asked(s); l.ask.hidden = !q0; if (q0) put(l.asks, q0.i === s.index ? 'How many more could you have done?' : `${join.name(q0.x.move)}: how many more could you have done?`); put(l.note, message); l.toast.hidden = !message && !s.canRewind && l.all.hidden; l.more.hidden = !paused;
     const mins = Math.ceil(s.sessionLeft / 60); l.left.replaceChildren(ready ? `${mins} min` : `${mins} min left`, ...(demo ? [' ', tag()] : [])); l.bar.style.transform = `scaleX(${(s.progress || 0).toFixed(4)})`;
     put(l.step, `Step ${s.index + 1} of ${s.count}. ${s.segment.block}${c ? `. ${some(c.rounds, 'round')} done${c.target ? ` of ${c.target}` : ''}` : ''}.`);
     /* Resting, the weight on offer is the next set's. The one he has done keeps what he did it with */
@@ -413,6 +416,8 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     const snap = engine.snapshot(), run = snap?.meta.ranOn; if (!run) return; delete snap.meta.ranOn;
     ours = true; const ok = engine.restore({ ...snap, status: 'finished', run }, { maxAge: Infinity }).ok; ours = false; if (ok) { if (begun) voice.finish(); shell.session.end(); go('home'); }
   }
+  /* He has read it. That also settles where he is: the offer to go back goes with it */
+  function putAway() { message = ''; leaving = null; engine.stay(); frame(); }
   function rewind() { if (engine.rewind()) { if (voice.over) voice.undoFinish(); shell.session.begin(); go('home'); message = 'Back to where you were. Tap Carry on.'; frame(); } }
 
   /* ---------- the finish ---------- */
@@ -478,7 +483,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     const el = page('finish', {
       top: [tag()],
       body: [title(s.meta.name || 'Session', { class: (s.meta.name || '').length > 18 ? 'long' : null }), h('p', { id: 'took' }, `${r.early ? 'Finished early. ' : ''}${clockText(r.seconds)} of training${r.pausedSeconds > 5 && r.pausedSeconds < 3600 ? `, ${clockText(r.pausedSeconds)} paused` : ''}. It is in your record.`),
-        r.awaySeconds > 60 && h('div', { class: 'box' }, h('p', {}, `The clock ran on for ${longText(r.awaySeconds)} while the phone was away.`), s.canRewind && h('div', { class: 'row' }, button('Go back to where I was', rewind))),
+        r.awaySeconds > 60 && h('div', { class: 'box' }, h('p', {}, `The clock ran on for ${awayText(r.awaySeconds)} while the phone was away.`), s.canRewind && h('div', { class: 'row' }, button('Go back to where I was', rewind))),
         effortSlider(form.effort, s.meta.planned?.effort, n => { form.effort = n; if (m) bell?.colour(m.id, n); }),
         mine.length > 0 && h('section', { class: 'tests' }, h('h2', {}, mine.length > 1 ? 'Your tests' : 'Your test'), mine.map(t => { const was = store.tests(t.id).pop(); return h('div', {}, stepper(`${t.name}, ${t.unit}`, form.tests[t.id], v => { form.tests[t.id] = v; }, { step: 1 }), was && h('p', {}, `Last time: ${was.value}.`)); })),
         (circuits.length > 0 || sets.length > 0) && h('details', { open: missed, class: 'fix', ontoggle: e => { fixOpen = e.target.open; } }, h('summary', {}, 'Anything different?'), h('p', {}, sets.length ? 'Filled in with what was asked for. Change what was not.' : 'Change it if you missed a tap.'), circuits, sets),
@@ -619,6 +624,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
         h('h2', {}, 'Who shows you the moves'), h('p', {}, PEOPLE[store.get('who', 'auto')] ? `${PEOPLE[store.get('who')].name}, every time.` : `Someone who fits the day. Today, ${PEOPLE[whoNow()].name}.`), h('div', { class: 'row' }, button('Choose', openPeople)),
         h('h2', {}, 'Tell us what you think'), h('p', {}, 'What is good, what is not, what is missing.'), h('div', { class: 'row' }, button('Write it down', () => go('tell'))),
         help.needed && [h('h2', {}, 'Put it on your Home Screen'), installHelp(help)],
+        h('h2', {}, 'The muscle pictures'), h('p', {}, 'Made for this app from the 3D models of Z-Anatomy and BodyParts3D, © The Database Center for Life Science. We coloured the muscles and left the rest see-through. You may share and change the pictures under the same licence, CC BY-SA 4.0: creativecommons.org/licenses/by-sa/4.0'),
         h('h2', {}, 'This app'), h('p', {}, `${{ ready: 'Works with no signal.', starting: 'Getting ready to work with no signal.', failed: 'Not saved for no signal yet. It keeps trying.', unsupported: 'This browser cannot save it for no signal.', off: 'Working copy: always needs the computer it runs on.' }[v.offline] || ''}${v.version ? ` Version ${v.version}.` : ''}`), h('div', { class: 'row' }, button('Look for a new version', async e => { const b = e.target; await shell.updates.check?.(); if (screen === 'settings') put(b, shell.state.update === 'ready' ? 'There is one. Use it from home' : 'You have the newest'); }))],
     });
   }
@@ -629,12 +635,13 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     if (ours) return;
     if (['segment', 'item', 'rewind'].includes(e.type)) hold = null;
     if (e.type === 'segment' || e.type === 'back') rested = null;
+    if (e.type === 'segment') onMat = e.segment?.block === STRETCH;
     if (e.type === 'cue' && e.scope === 'segment' && !e.segment.hold) after.push(() => voice.play('mark'));
     if (e.type === 'back' || e.type === 'rewind') { const had = form && store.find(form.runId); if (had?.open) store.remove(had.id); if (had) form = null; over = null; moment = null; if (e.type === 'back') { const m = engine.state().meta; if (m.repsDone) m.repsDone = m.repsDone.filter(i => i !== e.index); } }      // not finished after all
     if (e.type === 'finish') ending = { late: e.late, ran: 0 };      // settled on 'change', which comes last, once it is known whether he was there
     if (e.type === 'resume') delete engine.state().meta.ranOn;
     if (e.type === 'end') { voice.finish(); shell.session.end(); go('home'); }
-    if (e.type === 'catchup') { if (ending) ending.ran = e.away - ending.late; else if (!e.again) message = `Welcome back. The clock kept going for ${longText(e.away / 1000)}.`; }
+    if (e.type === 'catchup') { if (ending) ending.ran = e.away - ending.late; else if (!e.again) message = `Welcome back. The clock kept going for ${awayText(e.away / 1000)}.`; }
     if (e.type === 'change' && tell) { message = tell; tell = ''; frame(); }
     if (e.type === 'change' && ending) { const { ran } = ending; ending = null; if (ran > 120000 && engine.canRewind() && ranOut()) return; voice.finish(); shell.session.end(); finished(); }
     if (['segment', 'item', 'resume', 'back'].includes(e.type) || (e.type === 'pause' && message === leaving?.words)) message = '';
@@ -649,8 +656,18 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     if (next == null || next === hold.told || (before != null && at < before + 2)) return;
     hold.told = next; if (next - at > 3.5) voice.hold(next - at, { swap: next !== x.cues[x.cues.length - 1] });
   }
+  /* Getting to the mat, the stretches are chosen again from what he really did: a part he skipped is not stretched for. It waits while he can
+     still go back to where he was, as going back would undo it. */
+  let onMat = false;
+  function stretchFor(s) {
+    if (!onMat || engine.canRewind() || !['running', 'paused'].includes(s.status)) return; onMat = false;
+    const snap = engine.snapshot(); if (!snap || snap.segments[snap.run.i]?.block !== STRETCH || snap.segments[snap.run.i - 1]?.block === STRETCH) return;
+    const did = snap.run.rec.map((r, i) => { const x = snap.segments[i]; return x.items ? (r.rounds || r.item ? r.el / 1000 : 0) : r.why === 'skip' && r.el < 10000 ? 0 : x.reps && r.why === 'skip' ? x.seconds : r.el / 1000; });
+    const segments = finishWith(snap.segments, join.workOf, { did, from: snap.run.i }), same = x => JSON.stringify(x.map(y => [y.move, y.seconds, y.text])); if (same(segments) === same(snap.segments)) return;
+    ours = true; engine.restore({ ...snap, segments }, { go: snap.status === 'running', maxAge: Infinity }); ours = false;
+  }
   function frame() {
-    const s = engine.state();
+    stretchFor(engine.state()); const s = engine.state();
     if (moment && now() >= moment.at) { const m = moment; moment = null; m.go(); return; }
     if (screen === 'ready') { const left = readyAt - now(), v = viewOf(s, plan.moves); if (left <= 0) return launch(); if (begun && v) voice.follow({ id: 'ready', kind: 'prep', total: READY / 1000, leftMs: left, running: true, next: { kind: v.kind, move: v.move } }); }
     else if (begun && (s.status === 'running' || s.status === 'paused')) { voice.follow(viewOf(s, plan.moves)); for (const f of after.splice(0)) f(); holds(s); } else after.length = 0;

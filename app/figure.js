@@ -9,7 +9,6 @@
    Taken from craft/figure-mesh, which came out ahead of the other two (reasons in figure.demo.html). No libraries, no downloads.
    Units are the move files' own: y is up, the floor is 0, he faces +x and his right (near) side is +z. */
 import { drawMove, frameTimes, VIEW } from '../core/app-bare/draw.js';
-import { lightUp, mapMuscles, worked } from './muscles.js';
 import { PEOPLE, partOf } from './people.js';
 
 const FLOOR = 157, PI = Math.PI;
@@ -166,7 +165,7 @@ async function carve(jobs) { const ch = new MessageChannel(), gap = () => new Pr
   ch.port1.close(); out.ms = work; out.slices = slices; return out }
 /* Each person is carved the first time he or she is wanted, and kept */
 const sculptBody = id => MAKING[id] ||= (async () => { const who = PEOPLE[id], x = who.box || {}, w = v => weigh(v, who), { body, ms, slices } = await carve([['body', [bodyFor(who), [x.back ?? -15, -2, -50.4], [x.front ?? 17.4, x.top ?? 142, 50.4], 1.2, true], w]]);
-  body.map = mapMuscles(body.V.map(v => { const [px, y, z] = v, [a, n] = loc(ARM, y, Math.abs(z)), [b, m] = loc(LEG, y, Math.abs(z)); let arm = 0, leg = 0; for (const [i, g] of w(v)) if (i >= B.side) (i - B.side) % PER < 4 ? arm += g : leg += g; return { x: px, y, z, a, n, b, m, arm, leg } })); delete body.V; body.ms = ms; body.slices = slices; return BODIES[id] = body })();
+  body.count = body.V.length; delete body.V; body.ms = ms; body.slices = slices; return BODIES[id] = body })();
 function sculpt(id) { return (SCULPT ||= (async () => { const out = await carve([['hand', [handF, [-3.4, -4.4, -8.4], [4.4, 15, 5.8], .55], HANDW], ['bell', [bellF, [-11.6, -26, -11.6], [11.6, 3, 11.6], .95]], ['db', [dbF, [-8, -7.6, -14], [8, 7.6, 14], .8]]]);
   out.ball = pack(lathe(Array.from({ length: 17 }, (_, i) => [Math.sin(i / 16 * PI), -Math.cos(i / 16 * PI)]))); return CACHE = out })()).then(() => sculptBody(id)) }
 
@@ -175,13 +174,13 @@ export const carved = id => sculpt(id).then(() => BODIES[id]);
 
 /* ---------- moves ---------- */
 /* how far each foot and hand sits from the middle, and which way the elbows and knees open */
-const LAY = { 'overhead-press': { h: 21, e: .5 }, 'half-kneeling-press': { h: 21, e: .5 }, 'bottoms-up-hold': { h: 20, e: .4 }, goblet: { f: 12, k: .55, e: .15 }, 'bench-squat': { f: 11, k: .4, h: 7 }, squat: { f: 12, k: .5, h: 6 }, swing: { f: 13.5, k: .35, h: 2.7 }, 'kettlebell-deadlift': { f: 12.5, k: .4, h: 2.7 }, pull: { f: 5, h: 19, e: .75 }, 'band-pull-up': { f: 4, h: 19, e: .75 }, 'negative-pull-up': { f: 6, h: 19, e: .75 }, hang: { f: 5, h: 18, e: .6 }, 'hanging-knee-raise': { f: 5, h: 18, e: .6 }, press: { f: 6, h: 20, e: .62 }, 'incline-press-up': { f: 6, h: 19, e: .62 }, 'feet-up-press-up': { f: 6, h: 20, e: .62 }, burpee: { f: 9, h: 17, e: .4, k: .3 }, sprawl: { f: 9, h: 17, e: .4, k: .3 }, carry: { f: 5, h: 21, e: .1 }, 'farmers-carry': { f: 5, h: 21.5, e: .1 }, 'rack-carry': { f: 5, h: 15, e: .35 }, 'overhead-carry': { f: 5, h: 17, e: .3 }, tgu: { f: 13, fb: 12, h: 16, hb: 29, e: .2, k: .1 }, 'half-get-up': { f: 13, fb: 12, h: 16, hb: 29, e: .2, k: .1 }, row: { f: 7, h: 9, k: .12, e: .35 }, 'dead-bug': { f: 8, h: 14, k: 0 }, rowkb: { f: 8, h: 16, hb: 13, e: .12 }, 'bent-over-row': { f: 9, h: 18, e: .2 }, plank: { f: 6, h: 14, e: 0 }, 'heavy-hold': { f: 9, h: 21, e: .1 }, 'db-bench-press': { f: 14, h: 19, e: .7, k: .15 }, lunge: { f: 7 }, bag: { h: 8, f: 9, e: .5 }, bike: { f: 6, h: 14 }, sprint: { f: 6, h: 14 }, skip: { f: 5, h: 24, e: -.2 }, run: { f: 4, h: 16 }, climber: { f: 6, h: 17 }, 'ab-rollout': { h: 5, f: 6 }, oneleg: { f: 3 }, overband: { h: 34, e: .1 }, breathe: { f: 9, h: 8, e: 1.4 } };
+const LAY = { 'overhead-press': { h: 21, e: .5 }, 'half-kneeling-press': { h: 21, e: .5 }, 'bottoms-up-hold': { h: 20, e: .4 }, goblet: { f: 12, k: .55, e: .15 }, 'bench-squat': { f: 11, k: .4, h: 7 }, squat: { f: 12, k: .5, h: 6 }, swing: { f: 13.5, k: .35, h: 2.7 }, 'kettlebell-deadlift': { f: 12.5, k: .4, h: 2.7 }, pull: { f: 5, h: 19, e: .75 }, 'band-pull-up': { f: 4, h: 19, e: .75 }, 'negative-pull-up': { f: 6, h: 19, e: .75 }, hang: { f: 5, h: 18, e: .6 }, 'hanging-knee-raise': { f: 5, h: 18, e: .6 }, press: { f: 6, h: 20, e: .62 }, 'incline-press-up': { f: 6, h: 19, e: .62 }, 'feet-up-press-up': { f: 6, h: 20, e: .62 }, burpee: { f: 9, h: 17, e: .4, k: .3 }, sprawl: { f: 9, h: 17, e: .4, k: .3 }, carry: { f: 5, h: 21, e: .1 }, 'farmers-carry': { f: 5, h: 21.5, e: .1 }, 'rack-carry': { f: 5, h: 15, e: .35 }, 'overhead-carry': { f: 5, h: 17, e: .3 }, tgu: { f: 13, fb: 12, h: 16, hb: 29, e: .2, k: .1 }, 'half-get-up': { f: 13, fb: 12, h: 16, hb: 29, e: .2, k: .1 }, row: { f: 7, h: 9, k: .12, e: .35 }, 'dead-bug': { f: 8, h: 14, k: 0 }, rowkb: { f: 8, h: 16, hb: 13, e: .12 }, 'bent-over-row': { f: 9, h: 18, e: .2 }, plank: { f: 6, h: 14, e: 0 }, 'heavy-hold': { f: 9, h: 21, e: .1 }, 'db-bench-press': { f: 14, h: 19, e: .7, k: .15 }, lunge: { f: 7 }, bag: { h: 8, f: 9, e: .5 }, bike: { f: 6, h: 14 }, sprint: { f: 6, h: 14 }, skip: { f: 5, h: 24, e: -.2 }, run: { f: 4, h: 16 }, climber: { f: 6, h: 17 }, 'ab-rollout': { h: 5, f: 6 }, oneleg: { f: 3 }, overband: { h: 34, e: .1 }, breathe: { f: 9, h: 8, e: 1.4 },
+  'thigh-stretch': { f: 6, h: 10, hb: 19, e: .1 }, 'knee-hug': { f: 8, h: 7, e: .9 }, 'calf-stretch': { f: 7, h: 13, e: .2 }, 'chest-opener': { h: 2.6, e: .1 }, 'lat-stretch': { f: 9, h: 13, e: .2 }, 'round-reach': { h: 2.6, e: .8 }, 'triceps-stretch': { h: 5, hb: 15, e: .1 }, 'forearm-stretch': { h: 9, hb: 7, e: .3 } };
 /* where the camera stands for each move: turn round from side on, and height, both in radians */
 const VIEWS = { 'overhead-press': [1.02, .1], 'half-kneeling-press': [.98, .12], 'rack-carry': [.95, .1], 'overhead-carry': [.95, .1], 'bottoms-up-hold': [.3, .1], swing: [.36, .12], goblet: [.66, .13], 'db-rdl': [.62, .13], press: [.5, .2], 'feet-up-press-up': [.5, .2], pull: [.95, .08], 'band-pull-up': [.95, .08], 'negative-pull-up': [.8, .1], hang: [.95, .08], 'hanging-knee-raise': [.8, .08],
-  row: [.42, .15], bike: [.5, .14], sprint: [.5, .14], bag: [.4, .1], skip: [.7, .12], twist: [.7, .26], lunge: [.38, .2], side: [.3, .3], 'side-plank': [.3, .2], roller: [.24, .14], overband: [.72, .12], breathe: [.4, .24], 'dead-bug': [.45, .24], 'hip-bridge': [.42, .18], 'single-leg-bridge': [.42, .18], roll: [.42, .18], hundred: [.42, .2], strap: [.45, .18], child: [.5, .24], swim: [.45, .24], swan: [.45, .2], 'farmers-carry': [.72, .12], tgu: [.45, .16], 'half-get-up': [.45, .2] };
-/* The muscles doing the work are on the back of him in these, so the camera starts behind his shoulder */
-const BEHIND = { swing: [-.62, .12], 'kettlebell-deadlift': [-.66, .16], 'db-rdl': [-.66, .16], 'single-leg-rdl': [-.6, .16], 'kickstand-deadlift': [-.6, .16], rowkb: [-.2, .46], 'bent-over-row': [-.2, .46], pull: [-1.05, .08], 'band-pull-up': [-1.05, .08], 'negative-pull-up': [-1.05, .1], skip: [-.7, .12] }, /* and in these they face the floor or are folded away, so they glow through him */
-THROUGH = new Set(['lunge', 'hipflex', 'bug', 'dead-bug', 'plank', 'ab-rollout', 'heavy-hold', 'climber']), viewOf = m => BEHIND[m.id] || VIEWS[m.id] || [.55, .15];
+  row: [.42, .15], bike: [.5, .14], sprint: [.5, .14], bag: [.4, .1], skip: [.7, .12], twist: [.7, .26], lunge: [.38, .2], side: [.3, .3], 'side-plank': [.3, .2], roller: [.24, .14], overband: [.72, .12], breathe: [.4, .24], 'dead-bug': [.45, .24], 'hip-bridge': [.42, .18], 'single-leg-bridge': [.42, .18], roll: [.42, .18], hundred: [.42, .2], strap: [.45, .18], child: [.5, .24], swim: [.45, .24], swan: [.45, .2], 'farmers-carry': [.72, .12], tgu: [.45, .16], 'half-get-up': [.45, .2],
+  'thigh-stretch': [-.3, .12], 'knee-hug': [.45, .22], 'calf-stretch': [-.42, .14], 'chest-opener': [-.75, .14], 'lat-stretch': [.42, .2], 'round-reach': [.6, .14], 'cross-body': [1.15, .1], 'triceps-stretch': [-.6, .14], 'forearm-stretch': [.75, .14], 'side-bend': [.12, .1], 'neck-stretch': [.12, .1] };
+const viewOf = m => VIEWS[m.id] || [.55, .15];
 /* Changes the flat pose needs before it stands up in the round. The move files are never touched. */
 const flip = k => [240 - k[0], k[1] - 2, 188 - k[2], 240 - k[3], k[4], 240 - k[5], k[6], 240 - k[7], k[8], 240 - k[9], k[10]];
 const FIX = {
@@ -221,11 +220,11 @@ function solve(m, time, effort, life = 0) {
   const swing = X === 'swing'; let ta = k[2];
   const hip = [k[0], FLOOR - k[1], 0], pose = { bones: [], loads: [], props: [], blobs: [], F };
   const face = !!m.face, ang = d => { const r = d * PI / 180; return [Math.cos(r), Math.sin(r), 0] }, frame = d => { const up = ang(d), fr = face ? [0, 0, 1] : [up[1], -up[0], 0]; return [fr, up, cross(fr, up)] };
-  let bend = ta > 60 && ta < 120 ? -2.5 : 0; if (/situp|rock|hundred|roll$|ballcurl/.test(X)) bend = 13; if (X === 'dead-bug') bend = 3; if (X === 'swan') bend = -12; if (X === 'row') bend = 4;
+  let bend = ta > 60 && ta < 120 ? -2.5 : 0; if (/situp|rock|hundred|roll$|ballcurl/.test(X)) bend = 13; if (X === 'dead-bug') bend = 3; if (X === 'swan') bend = -12; if (X === 'row') bend = 4; if (X === 'round-reach') bend = 13; if (X === 'chest-opener') bend = -5; if (X === 'side-bend') bend = 8;
   const Rp = frame(ta + bend), Rc = turned(frame(ta - bend), turnOf(X, k)), mid = add(hip, Rp[1], 20), Rb = between(Rp, Rc, .5);
   const chestAt = r => add(mid, mv(Rc, sub(r, [0, 87, 0]))), set = (b, R, rest, p) => { pose.bones[b] = [R, rest, p] };
   set(B.pelvis, Rp, [0, 67, 0], hip); set(B.belly, Rb, [0, 87, 0], mid); set(B.chest, Rc, [0, 87, 0], mid);
-  let nod = ta < 88 ? Math.min(26, (88 - ta) * .38) : ta > 150 ? -4 : 0; if (X === 'goblet') nod *= .8; if (/pull|hang/.test(X)) nod = F.P[1] < 80 ? 6 : 12; const Rh = frame(ta - bend + nod), nk = chestAt([-.5, 115, 0]), Rn = between(Rc, Rh, .5);
+  let nod = ta < 88 ? Math.min(26, (88 - ta) * .38) : ta > 150 ? -4 : 0; if (X === 'goblet') nod *= .8; if (/pull|hang/.test(X)) nod = F.P[1] < 80 ? 6 : 12; if (X === 'neck-stretch') nod = -12 - 16 * (F.i ? 1 - F.w : F.w); if (X === 'round-reach') nod = -14; if (X === 'lat-stretch') nod = 4; const Rh = frame(ta - bend + nod), nk = chestAt([-.5, 115, 0]), Rn = between(Rc, Rh, .5);
   set(B.neck, Rn, [-.5, 115, 0], nk); const hd = add(nk, mv(Rn, [1, 5, 0])); set(B.head, Rh, [.5, 120, 0], hd); pose.head = add(hd, mv(Rh, [0, 9, 0]));
   const lift = Math.max(0, 9.5 - pose.head[1]); if (lift) { pose.bones[B.head][2] = add(hd, [0, lift, 0]); pose.bones[B.neck][2] = add(nk, [0, lift * .5, 0]); pose.head = add(pose.head, [0, lift, 0]) }
   pose.hip = hip; if (X === 'breathe') pose.ribs = F.i ? 1 - F.w : F.w; pose.hands = []; pose.feet = [];
@@ -246,10 +245,11 @@ function solve(m, time, effort, life = 0) {
     const ld = loads.find(l => l.hand === (s ? 'b' : 'a')), lock = !s && /tgu|get-up|overhead-carry/.test(X); const two = loads.length === 1 && /^kb$|swing|wheel/.test(loads[0].type) && !m.sides, held = ld || (two && loads[0]), bar = m.p === 'bar', grip = held || bar || /rower|bike|rope/.test(m.p || '') || /strap|overband/.test(X), hx = k[7 + s * 2], hy = FLOOR - k[8 + s * 2];
     let hz = sg * (s && lay.hb || lay.h || (two ? 2.8 : 17)); const gob = two && !swing && X !== 'kettlebell-deadlift' && hy > 40; if (gob) hz = sg * 5.6;
     let tgt = [hx, hy, hz]; const flat = grip ? 0 : ((m.planted || []).includes(s ? 'handB' : 'handA') ? 1 : sst(10, 6.6, hy));
-    if (X === 'tgu' && s) tgt[2] = mix(-20, -30, sst(20, 6, hy)); if (face) tgt = X === 'side' ? (s ? [k[9] - 14, 4.5, 14] : [hx + 14, 6.5, 24]) : X === 'roller' ? [hx, hy, 12] : s ? [k[9] - 4, 4.5, 20] : [hx, hy, 0];
+    if (X === 'cross-body') tgt[2] = s ? -1 : -19; if (X === 'tgu' && s) tgt[2] = mix(-20, -30, sst(20, 6, hy)); if (face) tgt = X === 'side' ? (s ? [k[9] - 14, 4.5, 14] : [hx + 14, 6.5, 24]) : X === 'roller' ? [hx, hy, 12] : /side-bend|neck-/.test(X) ? [hx, hy, s ? 3 : 1] : s ? [k[9] - 4, 4.5, 20] : [hx, hy, 0];
     let sj = add(mid, mv(Rc, sub(add(R0.sh, [0, breathe * .15, 0]), [0, 87, 0]))); const to = nrm(sub(tgt, sj)), upness = clamp(dot(to, Rc[1])); sj = add(sj, Rc[1], upness * 3); sj = add(sj, Rc[2], -sg * upness * 1.5);
     const reach = len(sub(tgt, sj)) - 47.5; if (reach > 0) sj = add(sj, to, Math.min(reach, 4.5));
     const dd = nrm([tgt[0] - sj[0], tgt[1] - sj[1], 0]), es = (s ? m.eb : m.ea) || -1, ep = [-dd[1] * es, dd[0] * es, sg * (lay.e ?? .25)]; if (X === 'roller') { ep[0] = 0; ep[1] = -1; ep[2] = 0 } else if (bar) { ep[0] = .3; ep[1] = -1; ep[2] = sg * .55 } else { /* hands close to the shoulder: elbows hang from the chest, so they can't snap round */ const near = sst(27, 15, Math.hypot(tgt[0] - sj[0], tgt[1] - sj[1])); if (near > 0) { const q = nrm(add(add([0, 0, sg * .5], Rc[1], -1), Rc[0], .25)); for (let i = 0; i < 3; i++) ep[i] = mix(ep[i], q[i], near) } }
+    if (X === 'triceps-stretch' && !s) { ep[0] = .25; ep[1] = 1; ep[2] = .35 } if (X === 'cross-body' && s) { ep[0] = .5; ep[1] = -.7; ep[2] = -.8 } if (X === 'chest-opener') { ep[0] = 0; ep[1] = 0; ep[2] = sg } if (X === 'knee-hug') { ep[0] = 0; ep[1] = .3; ep[2] = sg }
     const straight = lock || (s ? m.sb : m.sa) && !(s && m.lb); if (straight) { let v = nrm(sub(tgt, sj));
       /* straight arms pass in front of the belly and thighs, never through them */
       if (!lock && !face && m.t && X !== 'dead-bug' && dot(v, Rc[1]) < -.3) { const fr = Rc[0], got = dot(v, fr), need = two ? .37 : .16; if (got < need) v = nrm(add(v, fr, need - got)) } tgt = add(sj, v, two ? 48.4 : 48.6) }
@@ -257,6 +257,7 @@ function solve(m, time, effort, life = 0) {
     let al = to, C, w, pn; for (let r = 0; r < 4; r++) { pn = perp(palm, al, [0, -1, 0]); const gripW = add(add(tgt, al, -4.6), pn, -1.9), flatW = add(tgt, [-2.5, -3.7, 0]); w = lerp(gripW, flatW, flat); C = ik(sj, w, UA, FA, ep, 14); if (C.j[1] < 4.2) liftElbow(sj, C, 4.2); al = nrm(sub(C.e, C.j)) }
     /* flat palms: fingers forward, or out to the side when he is propped up behind himself */
     let hy1 = al, hx1 = pn; if (flat > 0) { const f0 = ta > 100 && !/bridge/.test(X) ? nrm([-.35, 0, sg]) : nrm([1, 0, sg * .12]); hy1 = nrm(lerp(al, f0, flat)); hx1 = perp(lerp(pn, [0, -1, 0], flat), hy1) }
+    if (X === 'forearm-stretch' && !s) { hy1 = nrm([.15, -1, 0]); hx1 = perp([1, 0, 0], hy1) }      // fingers drawn down and back
     const ud = nrm(sub(C.j, sj)), ra = limb(R0.ad, [1, 0, 0]), fr = [-C.n[0], -C.n[1], -C.n[2]], Rua = fromTo(ra, hinge(ud, fr)), Rfa = fromTo(ra, hinge(al, fr)), el = add(R0.sh, R0.ad, UA);
     set(o, between(Rc, Rua, .5), R0.sh, sj); set(o + 1, Rua, R0.sh, sj); set(o + 2, between(Rua, Rfa, .5), el, C.j); set(o + 3, Rfa, el, C.j);
     const Rha = [hx1, hy1, cross(hx1, hy1)], curl = held || grip ? 1 : flat > .5 ? 0 : X === 'bag' ? 1 : .3, g = add(add(C.e, hy1, 4.6), hx1, 1.9); pose.hands[s] = { R: Rha, p: C.e, curl, g, el: C.j, al, flat }; pose['sh' + s] = sj;
@@ -278,6 +279,7 @@ function kitOf(m) { const L = [], ID0 = m.id, dome = (r, h, d) => lathe([[0, 0],
   let mat = false; if ((m.kit || []).includes('mat')) mat = true;
   if (m.p === 'bar') { L.push({ mesh: lathe(discProfile(1.7, 43, .5)), p: [120, FLOOR - 6, 0], c: 'steel' }); for (const z of [-42, 42]) { box(120, (FLOOR - 4) / 2, z, 3.4, FLOOR - 4, 3.4, .8, 'frame'); box(120, 1.5, z, 44, 3, 4.4, 1, 'frame') } }
   if (m.p === 'rower') { for (const z of [-5.5, 5.5]) box(138, 24, z, 112, 4.4, 3, 1.2, 'wood'); box(86, 11.5, 0, 5, 23, 24, 1.6, 'wood'); box(182, 11.5, 0, 6, 23, 26, 1.6, 'wood'); disc(208, 24, 0, 19, 8.5, 3, 'water'); for (const z of [-10.6, 10.6]) disc(208, 24, z, 20.5, 1.7, .6, 'wood'); for (const z of [-7, 7]) box(180.5, 27, z, 2.2, 19, 8.5, .9, 'dark', -.5); L.push({ mesh: boxMesh(17, 4, 19, 1.8), hip: [0, -13, 0], c: 'dark' }); L.push({ mesh: lathe(discProfile(1.5, 17, .5), 14), grip: 1, c: 'wood' }); L.push({ strap: [197, 40.5, 0], c: 'accent' }) }
+  else if (m.p === 'wall') box(176, 63, 0, 4, 126, 58, 1, 'frame');
   else for (const q of m.scene || []) { if (m.p === 'bar' && q.v.every(e => typeof e === 'number') && q.v[1] < 50) continue; if (!q.v && q.t !== 'loop' && q.t !== 'circle' && q.t !== 'line') continue; const v = q.v;
     if (q.t === 'line') { if (!v) { L.push({ dyn: q, c: q.c === 'belt' ? 'accent' : 'steel', w: q.w }); continue } if (v.some(e => typeof e === 'string')) { L.push({ dyn: q, c: 'accent', w: q.w }); continue } if (v[1] === 159) continue;
       for (let i = 0; i + 3 < v.length; i += 2) { const a = [v[i], v[i + 1]], b = [v[i + 2], v[i + 3]], flat = Math.abs(a[1] - b[1]) < Math.abs(a[0] - b[0]) * .4; if (q.w >= 9) { seg([a[0] + 2, a[1]], [b[0] - 2, b[1]], 9, 26, 0, 'pad', 3); continue } if (/tread/.test(m.p || '') && i === 0 && flat) { seg(a, b, 6, 36, 0, 'dark', 1.5); continue } if (flat || m.p === 'bike') { ID0 === 'bar-dip' ? [-16, 16].forEach(z => seg(a, b, 3.4, 3.4, z, 'steel')) : seg(a, b, q.w * .7, m.p === 'bike' ? 5 : 22, 0, 'frame'); continue } for (const z of [-9, 9]) seg(a, b, 3.4, 3.4, /tread/.test(m.p || '') ? z * 1.9 : ID0 === 'bar-dip' ? z * 1.8 : z, 'frame', 1) } }
@@ -292,24 +294,24 @@ function kitOf(m) { const L = [], ID0 = m.id, dome = (r, h, d) => lathe([[0, 0],
 /* ---------- drawing ---------- */
 const VS = `#version 300 es
 precision highp float;precision highp int;
-layout(location=0)in vec3 aP;layout(location=1)in vec3 aN;layout(location=2)in uvec4 aB;layout(location=3)in vec4 aW;layout(location=4)in vec4 aX;layout(location=5)in vec4 aM;
+layout(location=0)in vec3 aP;layout(location=1)in vec3 aN;layout(location=2)in uvec4 aB;layout(location=3)in vec4 aW;layout(location=4)in vec4 aX;
 uniform vec4 uB[${NB * 3}];uniform mat4 uVP;uniform mat4 uSM;uniform vec3 uScale;uniform float uHull;
-out vec3 vP;out vec3 vN;out vec3 vS;out float vA;out vec3 vO;out vec2 vM;
-void main(){vO=aP;vM=aM.xy;vec3 p=aP*uScale;vec4 a=vec4(0),b=a,c=a;for(int i=0;i<4;i++){int k=int(aB[i])*3;a+=uB[k]*aW[i];b+=uB[k+1]*aW[i];c+=uB[k+2]*aW[i];}
+out vec3 vP;out vec3 vN;out vec3 vS;out float vA;out vec3 vO;
+void main(){vO=aP;vec3 p=aP*uScale;vec4 a=vec4(0),b=a,c=a;for(int i=0;i<4;i++){int k=int(aB[i])*3;a+=uB[k]*aW[i];b+=uB[k+1]*aW[i];c+=uB[k+2]*aW[i];}
 vec4 q=vec4(p,1);vec3 w=vec3(dot(a,q),dot(b,q),dot(c,q)),n=aN/uScale;vN=vec3(dot(a.xyz,n),dot(b.xyz,n),dot(c.xyz,n));if(uHull>0.)w+=normalize(vN)*uHull;vP=w;vA=aX.x;
 vec4 s=uSM*vec4(w,1);vS=s.xyz*.5+.5;gl_Position=uVP*vec4(w,1);}`;
 /* what he wears is worked out from where a point sat on the standing sculpture. 0 skin, 1 shorts, 2 shoes, 3 hair, 4 sole, 5 T-shirt, 6 tights */
 const FS = id => `#version 300 es
 precision highp float;precision highp int;precision mediump sampler2DShadow;
-in vec3 vP;in vec3 vN;in vec3 vS;in float vA;in vec3 vO;in vec2 vM;uniform vec3 uCol[12];uniform vec3 uHot;uniform vec3 uWarm;uniform float uShiny;uniform float uThrough;uniform vec3 uOne;uniform int uProp;uniform float uGloss;uniform float uHull;uniform vec3 uEdge;uniform vec3 uBand;uniform vec3 uEye;uniform vec3 uL;uniform vec3 uKey;uniform vec3 uSky;uniform vec3 uGround;uniform sampler2DShadow uSh;out vec4 o;
+in vec3 vP;in vec3 vN;in vec3 vS;in float vA;in vec3 vO;uniform vec3 uCol[12];uniform float uShiny;uniform vec3 uOne;uniform int uProp;uniform float uGloss;uniform float uHull;uniform vec3 uEdge;uniform vec3 uBand;uniform vec3 uEye;uniform vec3 uL;uniform vec3 uKey;uniform vec3 uSky;uniform vec3 uGround;uniform sampler2DShadow uSh;out vec4 o;
 ${partOf(id)}
 void main(){if(uHull>0.){o=vec4(uEdge,1);return;}if(uProp==4){o=vec4(pow(uOne,vec3(1./2.2)),1);return;}
 vec3 n=normalize(vN),v=normalize(uEye-vP);if(dot(n,v)<-.2)n=-n;vec3 c=uOne;float gl=uGloss;
-float hm=0.,wm=0.;if(uProp==0){int r=part();c=uCol[r];gl=r==8&&uShiny>0.?1.:r==0?.22:r==2||r==4?.3:r==3?.04+uShiny*.4:.06;hm=smoothstep(.36,.6,vM.x);wm=smoothstep(.36,.6,vM.y)*(1.-hm);c=mix(mix(c,uWarm,wm*.86),uHot,hm*.95);if(uThrough>0.){if(hm<.5)discard;o=vec4(pow(uHot,vec3(1./2.2)),1.)*uThrough;return;}}else if(uProp==2)c=mix(uBand,c,smoothstep(1.7,2.1,abs(vO.y+15.6)));else if(uProp==3&&abs(vO.z)>5.)c=mix(uBand,c,smoothstep(.9,1.2,abs(abs(vO.z)-9.2)));
+if(uProp==0){int r=part();c=uCol[r];gl=r==8&&uShiny>0.?1.:r==0?.22:r==2||r==4?.3:r==3?.04+uShiny*.4:.06;}else if(uProp==2)c=mix(uBand,c,smoothstep(1.7,2.1,abs(vO.y+15.6)));else if(uProp==3&&abs(vO.z)>5.)c=mix(uBand,c,smoothstep(.9,1.2,abs(abs(vO.z)-9.2)));
 float nl=dot(n,uL),sh=0.;vec3 s=vS;s.z-=.0035+.004*(1.-clamp(nl,0.,1.));for(int i=0;i<4;i++)sh+=texture(uSh,vec3(s.xy+(vec2(i&1,i>>1)-.5)*.0028,s.z));sh*=.25;
 float d=clamp((nl+.15)/1.15,0.,1.);d*=mix(1.,mix(.1,1.,sh),smoothstep(-.1,.2,nl));
 float ao=vA*(.75+.25*smoothstep(0.,22.,vP.y));vec3 amb=mix(uGround,uSky,n.y*.5+.5)*ao;float fr=pow(1.-clamp(dot(n,v),0.,1.),3.5);vec3 h=normalize(uL+v);float sp=pow(max(dot(n,h),0.),mix(10.,70.,gl))*gl*sh;
-vec3 cl=c*(amb+uKey*d*1.1)+c*vec3(1.,.55,.4)*.1*smoothstep(.45,0.,abs(nl))*ao+uKey*sp*.5+uSky*fr*.3*ao+uHot*hm*.3+uWarm*wm*.12;
+vec3 cl=c*(amb+uKey*d*1.1)+c*vec3(1.,.55,.4)*.1*smoothstep(.45,0.,abs(nl))*ao+uKey*sp*.5+uSky*fr*.3*ao;
 cl=cl/(cl*.22+.86);o=vec4(pow(clamp(cl,0.,1.),vec3(1./2.2)),1.);}`;
 const GV = `#version 300 es
 precision highp float;layout(location=0)in vec3 aP;uniform mat4 uVP;uniform mat4 uSM;uniform vec3 uC;out vec3 vP;out vec3 vS;void main(){vP=vec3(aP.x*190.+uC.x,uC.y,aP.y*190.);vec4 s=uSM*vec4(vP,1);vS=s.xyz*.5+.5;gl_Position=uVP*vec4(vP,1);}`;
@@ -331,7 +333,7 @@ export function coloursFor(back, person = 'mack') {
   const b = hex(back), L = light(b), dark = L < .07, pale = L > .5, ink = ratio(b, '#f5eee2') > 3.2 ? '#f5eee2' : '#1a1210', white = [1, 1, 1], black = [.05, .035, .035];
   const accent = ['#ffc62e', '#fff3da', '#1b1e26'].map(hex).sort((p, q) => (ratio(q, b) >= 2.6) - (ratio(p, b) >= 2.6))[0];
   const { dark: dark9 = '#1a1210', ...own } = (PEOPLE[person] || PEOPLE.mack).colours({ dark, pale });
-  return { dark, back: b, trim: '#ffc62e', face: '#f5eee2', dark9, lip: '#8c3b34', eye: '#fbf7f0', hot: '#ff2410', warm: '#ffab1f', skin: '#b8734d', hair: '#1d1512', shoes: '#f4efe6', sole: '#9a9ca1', shirt: pale ? '#1f6f6a' : '#f5eee2', shorts: dark ? '#98a4b6' : '#1c2740', tights: dark ? '#5a667c' : '#3a465c',
+  return { dark, back: b, trim: '#ffc62e', face: '#f5eee2', dark9, lip: '#8c3b34', eye: '#fbf7f0', skin: '#b8734d', hair: '#1d1512', shoes: '#f4efe6', sole: '#9a9ca1', shirt: pale ? '#1f6f6a' : '#f5eee2', shorts: dark ? '#98a4b6' : '#1c2740', tights: dark ? '#5a667c' : '#3a465c',
     iron: dark ? '#6d747f' : '#20232a', band: '#ffc62e', accent, steel: dark ? '#aeb4bc' : '#8b9097', frame: dark ? '#7c828c' : '#23262d', dark: dark ? '#5b616b' : '#1b1e24', pad: dark ? '#5d6470' : '#262a33', wood: '#b57f4c', water: '#3f7d9c', cork: '#c79a63', mat: dark ? lerp(b, white, .24) : pale ? lerp(b, [.2, .27, .35], .5) : lerp(b, black, .42),
     edge: dark ? lerp(b, [1, .93, .86], .5) : lerp(b, black, .8), shade: dark ? [0, 0, 0] : lerp(b, black, .82), deep: dark ? .62 : pale ? .4 : .5, line: pale ? lerp(b, black, .4) : lerp(b, white, .6), ink, belt: ['#ffc62e', '#1a1210', '#f5eee2', '#c8321c'].map(c => [Math.min(ratio(c, b), ratio(c, ink)), c]).sort((p, q) => q[0] - p[0])[0][1], ...own };
 }
@@ -363,15 +365,13 @@ function createStage(canvas, first) {
   const upload = g => { const a = gl.createVertexArray(), v = gl.createBuffer(), i = gl.createBuffer(); gl.bindVertexArray(a); gl.bindBuffer(gl.ARRAY_BUFFER, v); gl.bufferData(gl.ARRAY_BUFFER, g.v, gl.STATIC_DRAW); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, i); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, g.i, gl.STATIC_DRAW);
     for (let k = 0; k < 5; k++) gl.enableVertexAttribArray(k); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, STRIDE, 0); gl.vertexAttribPointer(1, 3, gl.BYTE, true, STRIDE, 12); gl.vertexAttribIPointer(2, 4, gl.UNSIGNED_BYTE, STRIDE, 16); gl.vertexAttribPointer(3, 4, gl.UNSIGNED_BYTE, true, STRIDE, 20); gl.vertexAttribPointer(4, 4, gl.UNSIGNED_BYTE, true, STRIDE, 24); gl.bindVertexArray(null);
     return { a, n: g.n, t: g.i.BYTES_PER_ELEMENT === 4 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT, free() { gl.deleteVertexArray(a); gl.deleteBuffer(v); gl.deleteBuffer(i) } } };
-  const progs = {}, gr = prog(GV, GF), bufs = {}; let pr = null, who = null, lit = null; for (const k of ['hand', 'bell', 'db', 'ball']) bufs[k] = upload(CACHE[k]); bufs.rod = upload(pack(lathe(discProfile(1, .5, .02), 12))); bufs.slab = upload(pack(boxMesh(1, 1, 1, .04))); bufs.wheel = upload(pack(lathe(discProfile(9, 2.4, 1))));
+  const progs = {}, gr = prog(GV, GF), bufs = {}; let pr = null, who = null; for (const k of ['hand', 'bell', 'db', 'ball']) bufs[k] = upload(CACHE[k]); bufs.rod = upload(pack(lathe(discProfile(1, .5, .02), 12))); bufs.slab = upload(pack(boxMesh(1, 1, 1, .04))); bufs.wheel = upload(pack(lathe(discProfile(9, 2.4, 1))));
   const fa = gl.createVertexArray(), fb = gl.createBuffer(); gl.bindVertexArray(fa); gl.bindBuffer(gl.ARRAY_BUFFER, fb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0]), gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0); gl.bindVertexArray(null);
   const depth = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, depth); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT16, SH, SH); for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
   const fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, depth, 0); gl.drawBuffers([gl.NONE]); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
   let kit = [], cam = null, path = []; const spin = { yaw: 0, pit: 0, zoom: 1 };
-  /* which muscles are lit is four bytes a point, in a list of their own, written again for each move */
-  const lights = () => { if (!lit || !bufs.body) return; gl.bindBuffer(gl.ARRAY_BUFFER, bufs.lights); gl.bufferData(gl.ARRAY_BUFFER, lightUp(BODIES[who].map, lit), gl.DYNAMIC_DRAW) };
-  function setWho(id) { if (id === who || !BODIES[id]) return; bufs.body?.free(); who = id; pr = progs[id] ||= prog(VS, FS(id)); bufs.body = upload(BODIES[id]); bufs.lights ||= gl.createBuffer(); gl.bindVertexArray(bufs.body.a); gl.bindBuffer(gl.ARRAY_BUFFER, bufs.lights); gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.UNSIGNED_BYTE, true, 4, 0); gl.bindVertexArray(null); gl.bufferData(gl.ARRAY_BUFFER, BODIES[id].map.count * 4, gl.DYNAMIC_DRAW); lights() }
+  function setWho(id) { if (id === who || !BODIES[id]) return; bufs.body?.free(); who = id; pr = progs[id] ||= prog(VS, FS(id)); bufs.body = upload(BODIES[id]); }
   setWho(first);
   const bone = new Float32Array(NB * 12), putB = (i, R, rest, p) => { const o = i * 12, t = sub(p, mv(R, rest)); for (let r = 0; r < 3; r++) { bone[o + r * 4] = R[0][r]; bone[o + r * 4 + 1] = R[1][r]; bone[o + r * 4 + 2] = R[2][r]; bone[o + r * 4 + 3] = t[r] } };
 
@@ -392,7 +392,7 @@ function createStage(canvas, first) {
     return L }
 
   /* Everything he and his kit fill over a whole rep, so the camera can be set once and nothing leaves the picture. */
-  function setMove(m) { lit = worked(m); lights(); kit.forEach(k => k.gpu && k.gpu.free()); const K = kitOf(m), pts = [], put = (p, r) => pts.push([p, r]);
+  function setMove(m) { kit.forEach(k => k.gpu && k.gpu.free()); const K = kitOf(m), pts = [], put = (p, r) => pts.push([p, r]);
     for (let i = 0; i < 32; i++) { const p = solve(m, m.s * i / 32, .5); put(p.head, 13); put(p.hip, 10); for (const s of [0, 1]) { put(p['sh' + s], 6); put(p['knee' + s], 5); put(p.hands[s].el, 4); put(p.hands[s].g, 5); const f = p.bones[B.side + s * PER + 8][0], h = p.hands[s]; for (const [a, b] of [[-5, -5], [13, -5], [0, 2]]) put(add(p.feet[s], mv(f, [a, b, 0])), 4.5); if (h.curl < 1) put(add(h.p, h.R[1], 12), 3) } p.loads.forEach(l => put(l.g === 'bell' ? add(l.p, l.R[1], -14.4 * l.s) : l.p, 11 * l.s)) }
     const heart = l => l.g === 'bell' ? add(l.p, l.R[1], -14.4 * l.s) : l.p; path = [];
     if (ROUTE.has(m.id)) { const way = Array.from({ length: 97 }, (_, i) => { const p = solve(m, m.s * i / 96, .5); return heart(p.loads[p.loads.length - 1]) }); for (const p of way) if (path.every(q => len(sub(p, q)) > 6.2)) path.push(p) }
@@ -421,9 +421,8 @@ function createStage(canvas, first) {
     gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, SH, SH); gl.clear(gl.DEPTH_BUFFER_BIT); gl.uniformMatrix4fv(U.uVP, false, SM); gl.uniformMatrix4fv(U.uSM, false, SM); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3); people(p, L.filter(q => q.c !== 'mat' && q.kind < 4), U, false, 0); gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.bindTexture(gl.TEXTURE_2D, depth);
     const Q = gr.u, bl = new Float32Array(32); gl.useProgram(gr.p); p.blobs.slice(0, 8).forEach((b, i) => bl.set(b, i * 4)); gl.uniform1i(Q.uSh, 0); gl.uniformMatrix4fv(Q.uVP, false, VP); gl.uniformMatrix4fv(Q.uSM, false, SM); gl.uniform3f(Q.uC, mid[0], kit.mat ? -2.5 : 0, 0); gl.uniform4fv(Q.uBl, bl); gl.uniform3fv(Q.uShade, C.shade); gl.uniform1f(Q.uDeep, C.deep); gl.uniform2f(Q.uSize, w, h); gl.uniform3fv(Q.uLine, C.line); gl.uniform1f(Q.uMark, m.walk ? 1 : 0); gl.uniform1f(Q.uSlide, (t * 52) % 40); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.disable(gl.CULL_FACE); gl.depthMask(false); gl.bindVertexArray(fa); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); gl.depthMask(true); gl.disable(gl.BLEND);
-    gl.useProgram(pr.p); gl.uniformMatrix4fv(U.uVP, false, VP); gl.uniform3fv(U.uCol, C.wear); gl.uniform3fv(U.uHot, C.hot); gl.uniform3fv(U.uWarm, C.warm); gl.uniform1f(U.uShiny, PEOPLE[who].shiny || 0); gl.uniform3fv(U.uEdge, C.edge); gl.uniform3fv(U.uBand, C.band); gl.uniform3fv(U.uEye, eye); gl.uniform3fv(U.uL, ld); gl.uniform3f(U.uKey, .92, .85, .74); gl.uniform3f(U.uSky, .44, .47, .52); gl.uniform3f(U.uGround, .24, .19, .17);
+    gl.useProgram(pr.p); gl.uniformMatrix4fv(U.uVP, false, VP); gl.uniform3fv(U.uCol, C.wear); gl.uniform1f(U.uShiny, PEOPLE[who].shiny || 0); gl.uniform3fv(U.uEdge, C.edge); gl.uniform3fv(U.uBand, C.band); gl.uniform3fv(U.uEye, eye); gl.uniform3fv(U.uL, ld); gl.uniform3f(U.uKey, .92, .85, .74); gl.uniform3f(U.uSky, .44, .47, .52); gl.uniform3f(U.uGround, .24, .19, .17);
     people(p, L, U, true, 0); people(p, L, U, false, 1.25 * 2 * D / FOV / cssH);
-    if (THROUGH.has(m.id)) { gl.uniform1f(U.uThrough, .85); gl.uniform1f(U.uHull, 0); gl.uniform3f(U.uScale, 1, 1, 1); gl.uniform1i(U.uProp, 0); p.bones.forEach((b, i) => putB(i, ...b)); gl.uniform4fv(U.uB, bone); gl.disable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE); gl.cullFace(gl.FRONT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.bindVertexArray(bufs.body.a); gl.drawElements(gl.TRIANGLES, bufs.body.n, bufs.body.t, 0); gl.disable(gl.BLEND); gl.enable(gl.DEPTH_TEST); gl.uniform1f(U.uThrough, 0) }
     gl.bindVertexArray(null); return p }
 
   return { gl, setMove, setWho, draw, camera: () => cam, spin, turned() { if (cam) cam.asp = 0 },

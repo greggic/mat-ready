@@ -338,6 +338,8 @@ export function createEngine({ now = () => Date.now(), random = Math.random, gua
       return true;
     }),
     canRewind,
+    /** He has seen that the clock ran on and is happy with where it is: stop offering to go back. */
+    stay() { before = null; },
     unload() { const had = status !== 'idle'; run = null; segs = []; meta = {}; status = 'idle'; before = ended = null; if (had) push('unload'); flush(); },
     result, snapshot: () => { const t = clock(); advance(t); const s = snapshot(); flush(); return s; },
     /** go: true carries on as if the page had never closed, catching up. Otherwise it waits, paused, where it was saved. */

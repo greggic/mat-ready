@@ -6,7 +6,7 @@
    box      how far the sculpture reaches, if it is bigger than him
    rigid    true for a point that must move with the head, such as a hat
    part     which colour a point is, in the graphics card's own language. The numbers are the places in `colours`
-   Nobody wears red or amber: on the figure those two colours only ever mean a muscle at work (muscles.js).
+   Nobody wears red or amber, so no one is lost against the hot walls.
    colours  0 skin, 1 shorts, 2 shoes, 3 hair, 4 soles, 5 top, 6 legs, 7 trim, 8 face, 9 dark, 10 lips, 11 whites of the eyes. hand: his hands, if not skin */
 const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
 const smin = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * .25; };
