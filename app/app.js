@@ -29,7 +29,7 @@ import { anatomy } from './anatomy.js';
 import { turnable } from './turn.js';
 import { kept as notesKept, keep as keepNote, drop, send } from './tell.js';
 import { heatColour, textOn, ROOMS } from './heat.js';
-import { lead, lastLike, noteLaps, lapsToSave, leastWorked, records, blockSoFar } from './facts.js';
+import { lead, lastLike, noteLaps, lapsToSave, timesOf, leastWorked, records, blockSoFar } from './facts.js';
 
 /* ---------- words ---------- */
 const clockText = s => s == null ? '' : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -77,7 +77,7 @@ export async function loadFiles(base = import.meta.url) {
 
 const REAL = { bell: createBell, wall: createFollow, figure: createFigure };
 
-export async function startApp({ root, files, shell, now = () => Date.now(), storage, win = window, voice: givenVoice, look = REAL, still = false, mute = false, demo = false, reduced, began } = {}) {
+export async function startApp({ root, files, shell, now = () => Date.now(), storage, win = window, voice: givenVoice, look = REAL, still = false, mute = false, demo = false, reduced, began, share = shareExport } = {}) {
   const store = createStore({ storage, now, ...(demo ? { key: 'matready-demo' } : {}) }), engine = createEngine({ now }), join = joinFrom({ files, store, now, began }), plan = join.plan;
   /* When each move of a circuit was finished. Kept inside the session's own notes, so it is saved with the run and is still there after a reload.
      Asked for before attach(), or the copy kept on every change would be one move behind. */
@@ -336,7 +336,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   /* The big button. In a set with rest in it, the first tap says the reps are done, so the screen can turn to rest. The clock runs on either way. */
   function mainTap() {
     if (screen === 'ready') return launch();
-    const s = engine.state(); if (setWithRest(s) && rested !== s.index) { rested = s.index; s.meta.repsDone = [...(s.meta.repsDone || []).filter(i => i !== s.index), s.index]; voice.play('rest'); frame(); return; }
+    const s = engine.state(); if (setWithRest(s) && rested !== s.index) { rested = s.index; s.meta.repsDone = [...(s.meta.repsDone || []).filter(i => i !== s.index), s.index]; s.meta.tapped = { ...s.meta.tapped, [s.index]: now() }; voice.play('rest'); frame(); return; }
     engine.next(); frame();
   }
   /* Going back from the first move of a circuit leaves it, and its clock starts again. So that takes a second tap. */
@@ -431,7 +431,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
       if (had?.sets?.length === form.rows.length) form.rows.forEach((x, i) => { x.did = had.sets[i].did; x.load = had.sets[i].load; });      // back after a reload: what he had already put right
       form.groups = groupsOf(form.rows);
     }
-    const extra = { ...join.logExtra(s.meta, r, form.rows, { effort: form.effort }), laps: lapsToSave(s.meta.laps, r), ranOn: undefined, left: undefined, ups: undefined, repsDone: undefined, ...(open ? { open: true, testing: form.tests } : {}) };
+    const extra = { ...join.logExtra(s.meta, r, form.rows, { effort: form.effort }), laps: lapsToSave(s.meta.laps, r), times: timesOf(r, s.segments, form.rows, s.meta.tapped), tapped: undefined, ranOn: undefined, left: undefined, ups: undefined, repsDone: undefined, ...(open ? { open: true, testing: form.tests } : {}) };
     const entry = store.addSession(r, extra); return { entry, saved: store.retry() };
   }
   /* The screen says DONE, its heat gathers into the bell, and his mark is cut. A tap goes straight to the form. */
@@ -488,7 +488,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
         mine.length > 0 && h('section', { class: 'tests' }, h('h2', {}, mine.length > 1 ? 'Your tests' : 'Your test'), mine.map(t => { const was = store.tests(t.id).pop(); return h('div', {}, stepper(`${t.name}, ${t.unit}`, form.tests[t.id], v => { form.tests[t.id] = v; }, { step: 1 }), was && h('p', {}, `Last time: ${was.value}.`)); })),
         (circuits.length > 0 || sets.length > 0) && h('details', { open: missed, class: 'fix', ontoggle: e => { fixOpen = e.target.open; } }, h('summary', {}, 'Anything different?'), h('p', {}, sets.length ? 'Filled in with what was asked for. Change what was not.' : 'Change it if you missed a tap.'), circuits, sets),
         h('p', {}, button('Not finished, go back', () => { if (engine.back()) { voice.undoFinish(); shell.session.begin(); go('home'); } }, { class: 'quiet' }))],
-      foot: [message && h('p', { role: 'alert' }, message), stuck && button('Send a copy', () => shareExport(store), { class: 'side' }), button('Save', log, { class: 'main' })],
+      foot: [message && h('p', { role: 'alert' }, message), stuck && button('Send a copy', () => share(store), { class: 'side' }), button('Save', log, { class: 'main' })],
     });
     if (over === 'waiting') el.classList.add('waiting'); el.addEventListener('change', keepSoon); return el;
   }
@@ -506,11 +506,24 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     }
     engine.unload(); shell.session.end(); last = { entry: got.entry, next: join.nextTime(got.entry.coach?.date || got.entry.day) }; form = null; begun = false; atMost = 'full'; screen = 'saved'; show(); main.focus({ preventScroll: true });
   }
+  /* A copy of the whole record, kept off the phone. copied: { upTo: the newest session in it, on: the day }. */
+  const notCopied = () => { const upTo = store.get('copied')?.upTo ?? 0; return store.sessions().filter(e => e.updated > upTo).length; };
+  async function saveCopy() {
+    const upTo = Math.max(0, ...store.sessions().map(e => e.updated)), how = await share(store); if (how === 'cancelled') return;
+    store.set('copied', { upTo, on: dayKey(now()) }); if (['saved', 'bells'].includes(screen)) show();
+  }
+  function copyBox() {
+    const n = notCopied(), was = store.get('copied');
+    return h('section', { class: 'copy' }, h('h2', {}, 'Keep a copy'),
+      h('p', { role: 'status' }, n ? `${n === 1 ? 'One workout is' : `${n} workouts are`} only on this phone.${was ? ` Last copy: ${dateText(was.on)}.` : ''}` : was ? `Every workout is in your last copy, ${dateText(was.on)}.` : 'Nothing to copy yet.'),
+      (n > 0 || screen === 'bells') && [h('div', { class: 'row' }, button('Save a copy', saveCopy)), h('p', { class: 'hint' }, 'Pick Save to Files, then iCloud Drive. The newest copy has every workout in it, so you can delete older ones.')]);
+  }
   function savedScreen() {
     const e = last.entry, m = markFor(e.id), words = m ? markInWords(m) : [], same = last.next.filter(n => n.change === 'same' && n.load), moved = last.next.filter(n => !same.includes(n));
     return page('saved', {
       top: [tag()],
       body: [title('Saved'), h('p', { id: 'saved' }, `${e.name}, ${clockText(e.seconds)}${e.effort ? `, effort ${e.effort}` : ''}.`),
+        !demo && copyBox(),
         last.next.length > 0 && [h('h2', {}, 'Next time'), h('ul', { class: 'plainlist next' }, moved.map(n => h('li', {}, h('b', {}, n.name), ': ' + n.why)), same.length > 0 && h('li', {}, h('b', {}, 'Same weight again'), `: ${same.map(n => `${n.name} ${loadWords(n.load)}`).join(', ')}. The plan sets the reps.`))],
         words.length > 0 && [h('h2', {}, 'What your mark says'), h('div', { class: 'says' }, words.map(t => h('p', {}, t)))]],
       foot: [button('Tell us how it went', () => go('tell'), { class: 'side' }), button('Done', () => go('home'), { class: 'main' })],
@@ -564,14 +577,14 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
         bests.length > 0 && [h('h2', {}, 'Your bests'), h('ul', { class: 'bests' }, bests.map(x => h('li', {}, h('span', {}, x.what), h('b', {}, x.now), h('small', {}, `${x.was ? `Was ${x.was}. ` : 'First time. '}${shortDate(x.date)}`))))],
         tests.length > 0 && h('details', {}, h('summary', {}, 'Every test'), h('ul', { class: 'plainlist' }, tests.map(({ t, all: a }) => h('li', {}, `${t.name}: ${a.map(x => t.unit === 'time' ? clockText(x.value) : x.value).join(', ')}${t.unit === 'time' ? '' : ' ' + t.unit}`)))),
         h('details', { class: 'logs', open: !!confirmId || logOpen, ontoggle: e => { logOpen = e.target.open; } }, h('summary', {}, `Every session (${list.length})`), list.length ? h('ol', { class: 'log' }, list.map(e => h('li', {}, markFor(e.id) ? button(`${dateText(e.day)}: ${e.name || 'From the old app'}`, () => pick(e.id), { class: 'move' }) : h('b', {}, `${dateText(e.day)}: ${e.name || 'From the old app'}`), h('p', {}, facts(e)), score(e) && h('p', {}, score(e)), setText(e) && h('p', {}, setText(e)), deleteButton(e)))) : h('p', {}, 'Nothing saved yet.')),
-        !demo && [h('h2', {}, 'Keep a copy'), h('p', {}, 'Your record lives on this phone only. Send yourself a copy now and then.'), h('div', { class: 'row' }, button('Send yourself a copy', () => shareExport(store))), h('label', { class: 'file' }, 'Bring a copy back in', file)],
+        !demo && [copyBox(), h('label', { class: 'file' }, 'Bring a copy back in', file)],
         old && h('div', { class: 'row' }, button('Bring in the old app’s record', () => { const r = store.importText(JSON.stringify(old)); message = r.ok ? `Added ${r.added}.` : 'There was nothing to bring in.'; show(); }))],
     });
   }
   /* A copy brought back in. The demo's made-up sessions are refused, anything the screens could not read is counted and left out, and the ones he once
      deleted are not slipped back without asking. */
   async function bringIn(file) {
-    let o = null; try { if (file && file.size <= 5e6) o = JSON.parse((await file.text()).replace(/^\uFEFF/, '')); } catch { /* said below */ }
+    let o = null; try { if (file && file.size <= 5e7) o = JSON.parse((await file.text()).replace(/^\uFEFF/, '')); } catch { /* said below */ }
     deleted = []; const list = Array.isArray(o?.entries) ? o.entries : null; let r;
     if (o?.demo || list?.some(e => e?.demo)) message = 'That copy came from the demo. Nobody did those sessions, so nothing was added.';
     else {
@@ -637,7 +650,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     if (e.type === 'segment' || e.type === 'back') rested = null;
     if (e.type === 'segment') onMat = e.segment?.block === STRETCH;
     if (e.type === 'cue' && e.scope === 'segment' && !e.segment.hold) after.push(() => voice.play('mark'));
-    if (e.type === 'back' || e.type === 'rewind') { const had = form && store.find(form.runId); if (had?.open) store.remove(had.id); if (had) form = null; over = null; moment = null; if (e.type === 'back') { const m = engine.state().meta; if (m.repsDone) m.repsDone = m.repsDone.filter(i => i !== e.index); } }      // not finished after all
+    if (e.type === 'back' || e.type === 'rewind') { const had = form && store.find(form.runId); if (had?.open) store.remove(had.id); if (had) form = null; over = null; moment = null; if (e.type === 'back') { const m = engine.state().meta; if (m.repsDone) m.repsDone = m.repsDone.filter(i => i !== e.index); if (m.tapped) delete m.tapped[e.index]; } }      // not finished after all
     if (e.type === 'finish') ending = { late: e.late, ran: 0 };      // settled on 'change', which comes last, once it is known whether he was there
     if (e.type === 'resume') delete engine.state().meta.ranOn;
     if (e.type === 'end') { voice.finish(); shell.session.end(); go('home'); }

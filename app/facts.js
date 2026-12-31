@@ -64,6 +64,17 @@ export function lapsToSave(laps, result) {
   });
 }
 
+/** When everything happened, to keep with the session: every step in order, in seconds after Start (the entry's own at), pauses and all.
+     [{ block, kind, move, from, to, set, done }]      set: which of the entry's sets it was. done: when he said the reps were over and the rest began.
+    Circuits are one step here, and what he did inside them is in laps, whose splits do not count pauses. A step from before times were kept is left out. */
+export function timesOf(result, segments, rows = [], tapped = {}) {
+  return (result?.segments || []).flatMap((r, i) => {
+    const s = segments[i]; if (!s || r.from == null) return [];
+    const to = Math.max(r.from, r.to ?? r.from), n = rows.findIndex(x => x.index === i), done = tapped[i] == null ? null : Math.round((tapped[i] - result.startedAt) / 1000);
+    return [{ block: s.block, kind: s.kind || s.type || 'work', move: s.move ?? null, from: r.from, to, ...(n < 0 ? {} : { set: n }), ...(done != null && done >= r.from && done <= to ? { done } : {}) }];
+  });
+}
+
 const sameKind = (s, e) => { const k = kindOf(s.meta?.base?.id, s.meta?.name); return k != null && k === kindOf(e.coach?.id, e.name); };
 const lapLike = (s, e) => {
   const items = s.circuit.items.map(face);

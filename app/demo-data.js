@@ -17,7 +17,7 @@
 
 import { createEngine, createStore, attach, addDays } from '../core/engine.js';
 import { createJoin, kgOf } from '../core/app-bare/join.js';
-import { noteLaps, lapsToSave } from './facts.js';
+import { noteLaps, lapsToSave, timesOf } from './facts.js';
 
 /** Somewhere to save that is gone when the page closes. */
 export const pretendStorage = () => { const m = new Map(); return { getItem: k => m.has(k) ? m.get(k) : null, setItem: (k, v) => { m.set(k, String(v)); }, removeItem: k => { m.delete(k); } }; };
@@ -61,7 +61,7 @@ export function demoEntries(plan, join, upTo) {
     for (const r of rows) if (r.did > 3 && !r.light && chance(0.06)) r.did -= r.unit === 'reps' ? 1 : 5;                                  // a rep or a few seconds short
     const wanted = day.about.planned.effort, effort = Math.max(1, Math.min(10, wanted + (luck.hard < 0.25 ? -1 : luck.hard > 0.8 ? 1 : 0)));
     t += 45000;
-    const { saved } = session.log({ ...him.logExtra(day.about, result, rows, { effort }), laps: lapsToSave(laps, result) });
+    const { saved } = session.log({ ...him.logExtra(day.about, result, rows, { effort }), laps: lapsToSave(laps, result), times: timesOf(result, engine.state().segments, rows) });
     if (!saved) throw new Error(`The demo could not log ${date}.`);
     for (const x of day.tests) {
       if (!result.segments.some((r, i) => day.segments[i].test === x.id && r.seconds >= 10)) continue;

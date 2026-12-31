@@ -28,6 +28,7 @@ try {
   else {
     const [{ startApp, loadFiles }, { createShell }] = await Promise.all([import('./app.js'), import('../core/shell/shell.js')]);
     const app = await startApp({ root, files: await loadFiles(), shell: createShell({ worker: './sw.js' }), mute: q.get('mute') === '1' });
+    navigator.storage?.persist?.().catch(() => {});      // asks the phone not to clear his record to make room
     if (app.join.problems.length) console.warn('The plan has faults', app.join.problems);
   }
   try { sessionStorage.removeItem('matready.tries'); } catch { /* private */ }

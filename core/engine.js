@@ -116,7 +116,8 @@ const GLANCE = 20000;       // back for less than this before the next gap is on
 export function createEngine({ now = () => Date.now(), random = Math.random, guardMs = 300, graceMs = 500, lateMs = 1200, onError = e => console.error(e) } = {}) {
   const listeners = new Set(), queue = [];
   let flushing = false, segs = [], run = null, status = 'idle', meta = {}, before = null, lastTap = {}, lastAuto = -Infinity, armed = -Infinity, ended = null;
-  // run = {id, i, at, startedAt, endedAt, active, pausedMs, pausedAt, away, early, rec: [{el, why, rounds, item, itemAt}]}
+  // run = {id, i, at, startedAt, endedAt, active, pausedMs, pausedAt, pauses: [[from, to]], away, early, rec: [{el, why, from, to, rounds, item, itemAt}]}
+  // from and to are the clock times a segment really began and ended, pauses and all. A session begun before they were kept has none.
   // el is time spent in a segment while running. at is the clock time up to which el is counted.
 
   const seg = () => segs[run?.i], rec = () => run.rec[run.i];
@@ -142,14 +143,15 @@ export function createEngine({ now = () => Date.now(), random = Math.random, gua
   const clock = () => { const t = Number(now()); return Number.isFinite(t) ? t : run?.at ?? 0; };
 
   const fresh = s => s.type === 'circuit' ? { el: 0, why: null, rounds: 0, item: 0, itemAt: 0 } : { el: 0, why: null };
-  function enter(i, record, late = 0, quiet = false) {
-    run.i = i; run.rec[i] = record || fresh(segs[i]); run.rec[i].why = null; run.rec.length = i + 1;
-    if (!quiet) announce(late);
+  function enter(i, record, t, quiet = false) {
+    run.i = i; const r = run.rec[i] = record || { ...fresh(segs[i]), from: t }; r.why = null; delete r.to; run.rec.length = i + 1;
+    if (!quiet) announce(0);
   }
   function announce(late) { push('segment', { late }); if (seg().kind === 'rest') push('rest', { late }); }
-  function leave(why, late = 0) { rec().why = why; push('segmentEnd', { why, late, rounds: rec().rounds }); }
+  function leave(why, t, late = 0) { rec().why = why; rec().to = t; push('segmentEnd', { why, late, rounds: rec().rounds }); }
+  function unpause(t) { const from = run.pausedAt ?? t; if (t > from) { run.pausedMs += t - from; (run.pauses ||= []).push([from, t]); } run.pausedAt = null; }
   function complete(t, early = false) {
-    if (status === 'paused') { run.pausedMs += Math.max(0, t - (run.pausedAt ?? t)); run.pausedAt = null; }
+    if (status === 'paused') unpause(t);
     status = 'finished'; run.endedAt = t; run.early = early; run.at = clock();
     push('finish', { late: Math.max(0, clock() - t), result: result() });
   }
@@ -184,10 +186,10 @@ export function createEngine({ now = () => Date.now(), random = Math.random, gua
       cues(s, r, r.el, r.el + step, r.el + rest);
       r.el += step; run.active += step; rest -= step;
       if (r.el < len) break;
-      leave(s.type === 'circuit' ? 'cap' : 'time', rest);
+      leave(s.type === 'circuit' ? 'cap' : 'time', t - rest, rest);
       crossed = true; lastAuto = t;
       if (run.i + 1 >= segs.length) { complete(t - rest); break; }
-      enter(run.i + 1, null, 0, true);
+      enter(run.i + 1, null, t - rest, true);
       if (rest < lenOf(seg())) announce(rest);
     }
     if (away) push('catchup', { away: gap, again, passed: Array.from({ length: run.i - from + (status === 'finished' ? 1 : 0) }, (_, k) => from + k) });
@@ -195,8 +197,8 @@ export function createEngine({ now = () => Date.now(), random = Math.random, gua
   }
 
   function moveOn(why, t) {
-    leave(why);
-    if (run.i + 1 >= segs.length) complete(t); else enter(run.i + 1);
+    leave(why, t);
+    if (run.i + 1 >= segs.length) complete(t); else enter(run.i + 1, null, t);
   }
   // A second tap within a blink is a wet finger. A tap just as the segment changed by itself was meant for the one before.
   const bounce = (name, t) => { const d = t - (lastTap[name] ?? -Infinity), yes = d >= 0 && d < guardMs; if (yes) push('blocked', { reason: 'double-tap' }); return yes; };
@@ -209,7 +211,7 @@ export function createEngine({ now = () => Date.now(), random = Math.random, gua
 
   function result() {
     if (!run) return null;
-    const secs = ms => Math.round(ms / 1000), end = run.endedAt ?? run.at;
+    const secs = ms => Math.round(ms / 1000), end = run.endedAt ?? run.at, since = t => Number.isFinite(t) ? Math.max(0, secs(t - run.startedAt)) : null;      // seconds after Start
     const circuits = run.rec.map((r, index) => ({ r, s: segs[index], index })).filter(x => x.s.type === 'circuit').map(({ r, s, index }) => {
       const hit = r.why === 'rounds' && s.rounds != null && r.rounds >= s.rounds;
       return { index, id: s.id, block: s.block, rounds: r.rounds, items: r.item, target: s.rounds, seconds: secs(r.el), time: hit ? secs(r.el) : null, capped: r.why === 'cap' };
@@ -219,7 +221,8 @@ export function createEngine({ now = () => Date.now(), random = Math.random, gua
       ...meta, runId: run.id, done: status === 'finished', early: !!run.early, startedAt: run.startedAt, endedAt: end,
       seconds: secs(run.active), pausedSeconds: secs(run.pausedMs), awaySeconds: secs(run.away), completed: segs.length ? full / segs.length : 0,
       rounds: one ? one.rounds : null, items: one ? one.items : null, time: one ? one.time : null, circuits,
-      segments: run.rec.map((r, i) => ({ id: segs[i].id, move: segs[i].move, seconds: secs(r.el), why: r.why })),
+      segments: run.rec.map((r, i) => ({ id: segs[i].id, move: segs[i].move, seconds: secs(r.el), why: r.why, from: since(r.from), to: since(r.to) })),
+      pauses: (run.pauses || []).map(p => p.map(since)).filter(([a, b]) => b > a),
     };
   }
 
@@ -239,9 +242,9 @@ export function createEngine({ now = () => Date.now(), random = Math.random, gua
     },
     start: () => act(t => {
       if (status !== 'ready') return false;
-      run = { id: `s-${Math.round(t).toString(36)}-${Math.floor(random() * 1e9).toString(36)}`, i: 0, at: t, startedAt: t, endedAt: null, active: 0, pausedMs: 0, pausedAt: null, away: 0, early: false, rec: [] };
+      run = { id: `s-${Math.round(t).toString(36)}-${Math.floor(random() * 1e9).toString(36)}`, i: 0, at: t, startedAt: t, endedAt: null, active: 0, pausedMs: 0, pausedAt: null, pauses: [], away: 0, early: false, rec: [] };
       status = 'running'; lastTap = { next: t, toggle: t }; lastAuto = armed = -Infinity;   // the same button may now say Next or Pause
-      push('start'); enter(0);
+      push('start'); enter(0, null, t);
       return true;
     }),
     tick: () => act(t => { advance(t); return status; }),
@@ -255,7 +258,7 @@ export function createEngine({ now = () => Date.now(), random = Math.random, gua
     resume: () => act(t => {
       if (status !== 'paused' || bounce('toggle', t)) return false;
       lastTap.toggle = lastTap.next = t;
-      run.pausedMs += Math.max(0, t - (run.pausedAt ?? t)); run.pausedAt = null; run.at = t; status = 'running'; before = null; push('resume');
+      unpause(t); run.at = t; status = 'running'; before = null; push('resume');
       return true;
     }),
     next: () => act(t => {
@@ -294,21 +297,21 @@ export function createEngine({ now = () => Date.now(), random = Math.random, gua
       }
       if (wasFinished) { status = 'paused'; run.pausedAt = run.endedAt; run.endedAt = null; run.early = false; }
       const finished = keep && keep.why === 'rounds';
-      push('back'); enter(to, keep, 0, true);
+      push('back'); enter(to, keep, t, true);
       if (finished) undo(rec());
       announce(0);
       return true;
     }),
     finish: () => act(t => {
       advance(t);
-      if (live()) { before = null; leave('finish'); complete(t, true); }
+      if (live()) { before = null; leave('finish', t); complete(t, true); }
       return status === 'finished' ? result() : null;
     }),
     end: () => act(t => {
       advance(t);
       if (!run || status === 'ended') return null;
       ended = snapshot();
-      if (live()) leave('end');
+      if (live()) leave('end', t);
       status = 'ended'; run.endedAt ??= t; before = null;
       const r = result(); push('end', { result: r, snap: ended });
       return r;
@@ -353,7 +356,7 @@ export function createEngine({ now = () => Date.now(), random = Math.random, gua
         const r = next.run, list = readSession({ segments: next.segments }), fin = n => typeof n === 'number' && Number.isFinite(n);
         if (next.v !== VERSION || list.problems.length || !isObj(r) || !STATUSES.includes(next.status) || !fin(next.savedAt)) return bad('corrupt');
         if (typeof r.id !== 'string' || !Number.isInteger(r.i) || !list.segments[r.i] || !Array.isArray(r.rec) || r.rec.length !== r.i + 1) return bad('corrupt');
-        if (![r.at, r.startedAt, r.active, r.pausedMs, r.away].every(fin) || (r.pausedAt != null && !fin(r.pausedAt)) || (next.status === 'finished') !== fin(r.endedAt)) return bad('corrupt');
+        if (![r.at, r.startedAt, r.active, r.pausedMs, r.away].every(fin) || (r.pausedAt != null && !fin(r.pausedAt)) || (r.pauses != null && !(Array.isArray(r.pauses) && r.pauses.every(p => Array.isArray(p) && p.length === 2 && p.every(fin)))) || (next.status === 'finished') !== fin(r.endedAt)) return bad('corrupt');
         for (let i = 0; i < r.rec.length; i++) {
           const x = r.rec[i], s = list.segments[i];
           if (!isObj(x) || !fin(x.el) || x.el < 0 || x.el > lenOf(s)) return bad('corrupt');
@@ -684,7 +687,7 @@ export async function shareExport(store) {
 }
 /** Reads a chosen file into the log. */
 export async function importFile(store, file, options) {
-  if (!file || file.size > 5e6) return { ok: false, reason: file ? 'too-big' : 'empty', added: 0, updated: 0, same: 0, bad: 0 };
+  if (!file || file.size > 5e7) return { ok: false, reason: file ? 'too-big' : 'empty', added: 0, updated: 0, same: 0, bad: 0 };
   let raw; try { raw = await file.text(); } catch { return { ok: false, reason: 'not-readable', added: 0, updated: 0, same: 0, bad: 0 }; }
   return store.importText(raw, options);
 }
