@@ -152,6 +152,8 @@ function toThreeColor(c) {
 const ASKED = new Map(), MODELS = new Map();
 const loader = new GLTFLoader();
 const NEED = ['Hips', 'Spine2', 'Neck', 'Head', ...['Left', 'Right'].flatMap(s => ['Arm', 'ForeArm', 'Hand', 'UpLeg', 'Leg', 'Foot'].map(b => s + b))];
+const MAIN = /^(hips|spine\d?|neck|head|(left|right)(shoulder|arm|forearm|hand|upleg|leg|foot|toebase))$/;
+const WAYS = [-1, 0, 1].flatMap(x => [-1, 0, 1].flatMap(y => [-1, 0, 1].map(z => [x, y, z]))).filter(w => w.some(Boolean));
 const boneKey = name => String(name || '').replace(/[^a-zA-Z0-9]/g, '').replace(/^mixamorig\d*/i, '').toLowerCase();
 
 /** Reads a model file. Fails, saying why, if it can't be used. A failure is forgotten, so it can be asked for again. */
@@ -388,6 +390,13 @@ function makeKettlebellGroup(matIron, matBand) {
   return g;
 }
 
+/** The roll-out wheel: a tyre, and a handle through the middle */
+function makeWheelGroup(tyre, steel) {
+  const g = new THREE.Group(), round = [[0, -2], [6.6, -2], [8.2, -2.2], [9, -1.4], [9, 1.4], [8.2, 2.2], [6.6, 2], [0, 2]].map(([x, y]) => new THREE.Vector2(x, y));
+  for (const o of [new THREE.Mesh(new THREE.LatheGeometry(round, 32), tyre), new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 19, 12), steel)]) { o.rotation.x = Math.PI / 2; o.castShadow = true; g.add(o); }
+  return g;
+}
+
 function makeDumbbellGroup(matIron, matSteel, matBand) {
   const g = new THREE.Group();
   const bar = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.3, 21, 14), matSteel);
@@ -493,6 +502,7 @@ export function createGlbStage(canvas, helpers) {
   let kitHasMat = false;
   let cam = null;
   let path = [];
+  let playing = null, anchor = null, still = [null, null];      // still: where a hand that lies on the floor all through, carrying nothing, stays
   const spin = { yaw: 0, pit: 0, zoom: 1 };
 
   function findBone(bonesByName, shortName) {
@@ -637,23 +647,38 @@ export function createGlbStage(canvas, helpers) {
       sideRest[i].fore = rest.get(S.foreArm).worldP.distanceTo(rest.get(S.hand).worldP);
     });
 
-    // Actual sole vertices, so flat and pointed feet both meet the floor.
-    const feet = new Set(BONE.sides.flatMap(S => [S.foot, S.toe]).filter(Boolean));
-    const sole = [];
+    // The points that stick out furthest from each bone. A few hundred are enough to find the floor and to frame the picture
+    const palms = [0, 0];
+    const top = o => { while (o && !MAIN.test(boneKey(o.userData?.name || o.name))) o = o.parent; return o; };      // fingers count as the hand
+    const lower = new Set(BONE.sides.flatMap(S => [S.foot, S.toe]).filter(Boolean)), shins = new Set(BONE.sides.flatMap(S => [S.leg, S.upLeg]));
+    const sideOf = new Map(BONE.sides.flatMap((S, s) => [[S.foot, s], [S.toe, s]]));
+    const outline = [], sole = [], legs = [], seat = [], back = [], skull = [], v = new THREE.Vector3();
     for (const mesh of skinnedMeshes) {
-      const J = mesh.geometry.attributes.skinIndex, W = mesh.geometry.attributes.skinWeight;
+      const J = mesh.geometry.attributes.skinIndex, W = mesh.geometry.attributes.skinWeight, best = new Map();
       if (!J || !W) continue;
       for (let i = 0; i < J.count; i++) {
         let d = 0;
         for (let k = 1; k < 4; k++) if (W.getComponent(i, k) > W.getComponent(i, d)) d = k;
-        if (feet.has(mesh.skeleton.bones[J.getComponent(i, d)])) sole.push([mesh, i]);
+        const bone = top(mesh.skeleton.bones[J.getComponent(i, d)]);
+        if (!bone) continue;
+        mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld);
+        if (!best.has(bone)) best.set(bone, WAYS.map(() => [-Infinity, 0]));
+        best.get(bone).forEach((b, k) => { const far = v.x * WAYS[k][0] + v.y * WAYS[k][1] + v.z * WAYS[k][2]; if (far > b[0]) { b[0] = far; b[1] = i; } });
       }
+      for (const [bone, points] of best) for (const i of new Set(points.map(b => b[1]))) { outline.push([mesh, i]); if (lower.has(bone)) sole.push([mesh, i, sideOf.get(bone)]); else if (shins.has(bone)) legs.push([mesh, i]); else if (bone === BONE.hips) seat.push([mesh, i]); else if (bone === BONE.sides[0].hand || bone === BONE.sides[1].hand) { const s = bone === BONE.sides[0].hand ? 0 : 1; palms[s] = Math.max(palms[s], Math.min(6, mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld).sub(rest.get(bone).worldP).dot(sideRest[s].palm))); } else if (bone === BONE.head) skull.push([mesh, i]); else if (/^spine|shoulder$/.test(boneKey(bone.userData?.name || bone.name))) back.push([mesh, i]); }
     }
 
     rig = {
       root,
       model,
       sole,
+      legs,
+      seat,
+      back,
+      skull,
+      palms,
+      outline,
+      torso: rest.get(BONE.hips).worldP.distanceTo(rest.get(BONE.sides[0].arm).worldP) / 44.6,      // next to the sculpted people's
       BONE,
       rest,
       invRestPelvisQ,
@@ -674,19 +699,39 @@ export function createGlbStage(canvas, helpers) {
     bone.updateMatrixWorld(false);
   }
 
-  /* A model's arms are rarely the same length as the sculpted ones, so copying the angles leaves the hands off the bell, the bar or the floor.
-     Each arm bends at its own elbow instead, as far as it needs to, to put the wrist where it belongs. */
-  function arms(p) {
-    const { root, BONE, rest, invRestChestQ, sideRest } = rig;
-    const dChest = mat3ToQuat(p.bones[B.chest][0], new THREE.Quaternion()).multiply(invRestChestQ);
+  /* ---------- a model is never built quite like the sculpted people the moves were drawn for ----------
+     Copying the angles puts short arms off the floor, and putting the hips where theirs are leaves long legs out of place. So:
+     hands that carry weight go down first, with the arm bent as it was drawn, and the body is brought to them;
+     hands in the air keep the same angle from the shoulder; and whatever a hand holds goes where that hand really is. */
+  const tilt = new THREE.Quaternion();                    // how far the chest has been turned from the way it was drawn
+  const ease = (x, a, b) => { const f = clamp((x - a) / (b - a)); return f * f * (3 - 2 * f); };      // 0 at a, 1 at b
+
+  /** How much weight each hand takes, 0 to 1 */
+  function leaning(m, p) {
+    if (m.p === 'bar' || m.p === 'bike' || m.p === 'rower') return [0, 0];
+    const facing = 1 - ease(p.bones[B.chest][0][0][1], 0.3, 0.6);      // lying on the back, the hands carry nothing
+    return p.hands.map((h, s) => {
+      let off = h.p[1], soon = 28;                                     // how far the hand is above what would hold it up
+      for (const k of kitMeta) if (k.rest && Math.abs(h.p[0] - k.rest[0]) < k.rest[2] + 4) off = Math.min(off, Math.abs(h.p[1] - k.rest[1]));
+      for (const l of p.loads) if (len(sub(l.p, h.g)) < 9) { off = l.g === 'bell' ? h.p[1] - 26 * l.s : l.g === 'db' ? 99 : h.p[1] - 14; soon = 14; }      // a bell, or the wheel, standing on the floor
+      return Math.max(facing, ease(p['sh' + s][1], 20, 34)) * (1 - ease(off, soon > 14 ? 5 : 2, soon));
+    });
+  }
+
+  const upperOf = (p, s) => nrm(sub(p.hands[s].el, p['sh' + s])), foreOf = (p, s) => nrm(sub(p.hands[s].p, p.hands[s].el));
+  function shoulders(p) {
+    const { BONE, invRestChestQ } = rig, dChest = tilt.clone().multiply(mat3ToQuat(p.bones[B.chest][0], new THREE.Quaternion())).multiply(invRestChestQ);
+    BONE.sides.forEach((S, s) => { if (S.shoulder) applyWorldDelta(S.shoulder, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -S.sg * clamp(upperOf(p, s)[1], 0, 1) * 0.25).multiply(dChest)); });
+  }
+
+  /* Each arm bends at its own elbow, as far as it needs to, to put the wrist where it belongs. */
+  function arms(p, goal) {
+    const { root, BONE, rest, sideRest } = rig;
+    shoulders(p);
     for (let s = 0; s < 2; s++) {
-      const S = BONE.sides[s], sr = sideRest[s], o = B.side + s * PER, h = p.hands[s], sh = p['sh' + s];
-      const armDir = new THREE.Vector3(h.el[0] - sh[0], h.el[1] - sh[1], h.el[2] - sh[2]).normalize();
-      if (S.shoulder) {
-        const liftQ = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -S.sg * clamp(armDir.y, 0, 1) * 0.25);
-        applyWorldDelta(S.shoulder, liftQ.multiply(dChest));
-      }
-      const at = S.arm.getWorldPosition(new THREE.Vector3()), way = new THREE.Vector3(...h.p).sub(at), far = way.length() || 1;
+      const S = BONE.sides[s], sr = sideRest[s], o = B.side + s * PER, h = p.hands[s];
+      const armDir = new THREE.Vector3(...upperOf(p, s));
+      const at = S.arm.getWorldPosition(new THREE.Vector3()), way = new THREE.Vector3(...(goal ? goal(s, at) : h.p)).sub(at), far = way.length() || 1;
       const d = clamp(far, Math.abs(sr.upper - sr.fore) + 0.5, sr.upper + sr.fore - 0.05);
       way.divideScalar(far);
       const out = armDir.addScaledVector(way, -armDir.dot(way));      // which way the elbow points
@@ -711,11 +756,123 @@ export function createGlbStage(canvas, helpers) {
     root.updateMatrixWorld(true);
   }
 
-  function applyPose(m, p) {
-    if (!rig) return;
-    const { root, BONE, rest, invRestPelvisQ, invRestChestQ, invRestHeadQ, sideRest } = rig;
+  /* A hand, the back or the hips take the weight over half a second, not all at once, so nobody jumps. Worked out for the whole move when it is chosen:
+     full weight while it is down, fading either side of that. */
+  const SOON = 0.5, STEPS = 48;
+  let weights = null;
+  function weigh(m) {
+    const raw = Array.from({ length: STEPS }, (_, i) => { const p = solve(m, m.s * i / STEPS, 0.5), r = resting(m, p); return [...leaning(m, p), r.back, r.hips, ...p.hands.map(h => 1 - ease(h.p[1], 45, 85))]; }), reach = Math.min(STEPS / 2, Math.ceil(SOON / m.s * STEPS));
+    const fade = Array.from({ length: reach + 1 }, (_, j) => 1 - ease(j / STEPS * m.s, 0, SOON));
+    weights = raw.map((_, i) => [0, 1, 2, 3].map(k => { let w = 0; const high = k < 2 ? raw[i][4 + k] : 1;      // a hand on its way up to the head is no longer leaning on anything
+      for (let j = -reach; j <= reach; j++) w = Math.max(w, raw[(i + j + STEPS) % STEPS][k] * fade[Math.abs(j)]); return w * high; }));
+  }
+  function weightAt(m, t) { const at = ((t / m.s % 1 + 1) % 1) * STEPS, i = Math.floor(at) % STEPS; return weights[i].map((w, k) => mix(w, weights[(i + 1) % STEPS][k], at - Math.floor(at))); }
+
+  const holding = (p, h) => p.loads.some(l => len(sub(l.p, h.g)) < 9);      // is this hand holding something?
+  function applyPose(m, t) {
+    return poseFrom(m, t, solve(m, t, 0.5));
+  }
+  function poseFrom(m, t, drawn) {
+    if (!rig) return drawn;
+    // these hands are thicker than the drawn ones, so a flat one sits that much higher
+    const p = { ...drawn, hands: drawn.hands.map((h, s) => { let off = h.p[1]; for (const k of kitMeta) if (k.rest && Math.abs(h.p[0] - k.rest[0]) < k.rest[2] + 4) off = Math.min(off, Math.abs(h.p[1] - k.rest[1])); const up = m.p === 'bar' || holding(drawn, h) ? 0 : Math.max(0, rig.palms[s] - off) * (1 - ease(off, 3, 9)); return up ? { ...h, p: add(h.p, [0, up, 0]), g: add(h.g, [0, up, 0]) } : h; }) };
+    const { root, BONE, sideRest } = rig, [h0, h1, onBack, onHips] = weightAt(m, t), held = [h0, h1], most = Math.max(...held);
+    tilt.identity();
+    torsoAndLegs(p, 0);
+    if (m.p === 'bar') {
+      arms(p);
+      const mid = BONE.sides[0].hand.getWorldPosition(new THREE.Vector3()).add(BONE.sides[1].hand.getWorldPosition(_v0)).multiplyScalar(0.5), to = lerp(p.hands[0].p, p.hands[1].p, 0.5);
+      root.position.add(_v1.set(to[0] - mid.x, to[1] - mid.y, to[2] - mid.z));
+      root.updateMatrixWorld(true);
+      arms(p);
+      return grasp(p);
+    }
+    const wantAt = s => add(add(p.hands[s].p, upperOf(p, s), -sideRest[s].upper), foreOf(p, s), -sideRest[s].fore);      // where the shoulder is, if the hand is down and the arm bends as it was drawn
+    if (m.id === 'bar-dip') {                                            // held up by the hands alone
+      shoulders(p);
+      for (const s of [0, 1]) { const at = jointAt(BONE.sides[s].arm), to = wantAt(s); root.position.x += (to[0] - at.x) / 2; root.position.y += (to[1] - at.y) / 2; }
+      root.updateMatrixWorld(true);
+      for (const s of [0, 1]) {                                          // long legs tuck up, clear of the floor
+        const S = BONE.sides[s], foot = rig.sole.filter(q => q[2] === s);
+        for (let n = 0; n < 4 && foot.length; n++) { const under = 2 - lowest(foot); if (under <= 0) break; swing(S.leg, -clamp(under / 18, 0, 0.5)); }
+      }
+      arms(p);
+      return grasp(p);
+    }
+    const raised = Math.min(p.feet[0][1], p.feet[1][1]) > 40, r = { floor: resting(m, p).floor, back: onBack, hips: onHips }, down = Math.max(r.back, r.hips);      // raised: feet up on a bench or a ball. They stay on it, and the hands go down where they fall
+    const settle = knees => { if (!(raised && most)) stand(m, p, knees); if (down) { root.position.y += hipsOff(p, r) * down; root.updateMatrixWorld(true); } };
+    settle(false);
+    const mid = (a, b) => jointAt(a).add(jointAt(b)).multiplyScalar(0.5), [R, L] = BONE.sides;
+    let loose = 0;                                                       // the hands go down where they fall, as the feet are what stays put
+    if (most > 0.001 || r.back > 0.001) {
+      const total = held[0] + held[1] || 1, want = [wantAt(0), wantAt(1)], floorHand = p.hands.reduce((n, h, s) => n + (holding(p, h) && p.loads.some(l => l.g === 'bell') ? 0 : held[s]), 0) / total;      // leaning on a hand brings the body over it. Picking up a bell doesn't
+      const gap = () => { const g = [0, 0, 0]; shoulders(p); BONE.sides.forEach((S, s) => { const at = jointAt(S.arm); g[0] += (want[s][0] - at.x) * held[s] / total; g[1] += (want[s][1] - at.y) * held[s] / total; }); return g; };
+      const onFeet = () => { const at = mid(R.foot, L.foot), to = lerp(p.feet[0], p.feet[1], 0.5); if (m.p !== 'ball') root.position.x += (to[0] - at.x) * most; root.position.y += (to[1] - at.y) * most; root.updateMatrixWorld(true); };
+      const rolls = raised && most && m.p === 'ball';                     // the hands stay put and the ball rolls with the feet
+      if (raised && most) { onFeet(); loose = rolls ? 0 : 1; }
+      // In a plank the whole body turns about the feet, so it stays straight. Bent at the hips, or with the hips down, only the back does.
+      const line = nrm(sub(lerp(p.sh0, p.sh1, 0.5), p.hip)), leg = nrm(sub(p.hip, lerp(p.feet[0], p.feet[1], 0.5))), whole = ease(dot(line, leg), 0.75, 0.92) * (1 - down), bent = 1 - ease(line[1], 0.6, 0.95);      // upright, leaning would not bring the hands any lower
+      // Found as if all the weight were on them, then given its share, so a hand on its way down tips nobody over
+      const full = Math.max(most, r.back);
+      let lean = 0, turn = 0;
+      const bendTo = (lean, turn) => {
+        tilt.setFromAxisAngle(_v2.set(0, 0, 1), lean);
+        torsoAndLegs(p, lean);
+        if (raised && most) onFeet();
+        if (turn) {
+          const pivot = mid(R.foot, L.foot);
+          root.position.sub(pivot).applyAxisAngle(_v2.set(0, 0, 1), turn).add(pivot);
+          root.rotation.z = turn;
+        }
+        root.updateMatrixWorld(true);
+        settle(true);
+        tilt.setFromAxisAngle(_v2.set(0, 0, 1), lean + turn);
+      };
+      for (let n = 0; n < 4; n++) {
+        const flat = r.back ? Math.max(0, Math.min(p.sh0[1], p.sh1[1]) - r.floor - 10.5) + r.floor - lowest(rig.back) : 0;
+        const g = (gap()[1] * most + flat * r.back) / full, sh = mid(R.arm, L.arm), hip = mid(R.upLeg, L.upLeg), feet = mid(R.foot, L.foot), a = sh.x - hip.x, b = sh.x - feet.x;
+        if (n && Math.abs(g) < 0.15) break;
+        lean = clamp(lean + (1 - whole) * bent * g * a / (a * a + 60), -0.5, 0.5);
+        turn = clamp(turn + whole * g * b / (b * b + 60), -0.2, 0.2);
+        bendTo(lean, turn);
+      }
+      if (full < 0.999) bendTo(lean * full, turn * full);
+      if (!loose && !rolls) loose = plantFeet(m, p, down);
+      if (most > 0.001) { root.position.x += gap()[0] * most * floorHand * (1 - loose); root.updateMatrixWorld(true); }
+      if (rolls) p.roll = mid(R.foot, L.foot).x - (p.feet[0][0] + p.feet[1][0]) / 2;
+    } else if (down) loose = plantFeet(m, p, down);
+    if (down) layFlat(p, r);
+    // A hand on the head, a hip, a knee or a foot goes with it. One in the air keeps its angle from the shoulder.
+    const own = !p.loads.length && (!m.p || m.p === 'air' || m.p === 'ball' || m.p === 'block');
+    const parts = [[BONE.head, p.bones[B.head][2], 11], [BONE.hips, p.hip, 9], [R.leg, p.knee0, 5], [L.leg, p.knee1, 5], [R.foot, p.feet[0], 5], [L.foot, p.feet[1], 5], [R.arm, p.sh0, 5], [L.arm, p.sh1, 5]].map(([b, q, size]) => { const at = jointAt(b); return [q, size, [at.x - q[0], at.y - q[1], at.z - q[2]]]; });
+    arms(p, (s, at) => {
+      const h = p.hands[s], from = [at.x, at.y, at.z];
+      if (loose && held[s]) { const fk = add(add(from, upperOf(p, s), sideRest[s].upper), foreOf(p, s), sideRest[s].fore); h.to = lerp(h.p, [fk[0], h.p[1], h.p[2]], held[s] * loose); } else h.to = h.p;
+      if (still[s]) return still[s];
+      if (!own) return h.to;
+      let near = 99, sum = 0, go = [0, 0, 0];
+      parts.forEach(([q, size, by], i) => { if (i === 6 + s) return; const d = len(sub(q, h.p)) - size, w = Math.exp(-Math.max(0, d) / 3); near = Math.min(near, d); sum += w; go = add(go, by, w); });
+      const touch = 1 - ease(near, 3, 22), size = (sideRest[s].upper + sideRest[s].fore) / (len(sub(h.el, p['sh' + s])) + len(sub(h.p, h.el))), air = add(from, sub(h.p, p['sh' + s]), size);
+      const at2 = lerp(air, add(h.p, go, sum ? 1 / sum : 0), touch);
+      at2[1] = mix(h.p[1], at2[1], ease(h.p[1], 5, 13));                 // a hand lying on the floor stays on it
+      return lerp(at2, h.to, held[s]);
+    });
+    return grasp(p);
+  }
+
+  /** The same pose, with the hands, and what they hold, where this body really has them */
+  function grasp(p) {
+    const moved = p.hands.map((h, s) => { const at = rig.BONE.sides[s].hand.getWorldPosition(_v0); return [at.x - h.p[0], at.y - h.p[1], at.z - h.p[2]]; });
+    const hands = p.hands.map((h, s) => ({ ...h, p: add(h.p, moved[s]), g: add(h.g, moved[s]) }));
+    const loads = p.loads.map(l => { const far = p.hands.map(h => len(sub(l.p, h.g))), both = Math.abs(far[0] - far[1]) < 6; return { ...l, p: add(l.p, both ? lerp(moved[0], moved[1], 0.5) : moved[far[0] < far[1] ? 0 : 1]) }; }).map(l => (l.g === 'wheel' ? { ...l, p: [l.p[0], 9 * l.s, l.p[2]] } : l));      // the wheel rolls on the floor
+    return { ...p, hands, loads };
+  }
+
+  function torsoAndLegs(p, lean) {
+    const { root, BONE, rest, invRestPelvisQ, invRestChestQ, invRestHeadQ } = rig;
 
     root.position.set(0, 0, 0);
+    root.rotation.set(0, 0, 0);
     root.updateMatrixWorld(true);
 
     // 1. Torso chain: Hips -> Spine -> Spine1 -> Spine2 -> Neck -> Head
@@ -726,6 +883,7 @@ export function createGlbStage(canvas, helpers) {
 
     const dPelvis = qPelvisTarget.clone().multiply(invRestPelvisQ);
     const dChest = qChestTarget.clone().multiply(invRestChestQ);
+    if (lean) { const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), lean); dPelvis.premultiply(q); dChest.premultiply(q); }      // the head goes on looking the same way
     const dSpine = dPelvis.clone().slerp(dChest, 0.35);
     const dSpine1 = dPelvis.clone().slerp(dChest, 0.7);
     const dNeck = qNeckTarget.clone().multiply(invRestHeadQ);
@@ -747,79 +905,102 @@ export function createGlbStage(canvas, helpers) {
 
     // 2. Legs (side 0 = Right/+Z, side 1 = Left/-Z)
     for (let s = 0; s < 2; s++) {
-      const S = BONE.sides[s];
-      const sr = sideRest[s];
       const o = B.side + s * PER;
-
-      // Leg
       const hj = p.bones[o + 5][2];
       const kj = p['knee' + s];
       const aj = p.feet[s];
       const Rth = p.bones[o + 5][0];
       const Rsh = p.bones[o + 7][0];
-      const Rfo = p.bones[o + 8][0];
 
-      const thighDir = _v3.set(kj[0] - hj[0], kj[1] - hj[1], kj[2] - hj[2]).normalize().clone();
-      const thighFront = new THREE.Vector3(Rth[0][0], Rth[0][1], Rth[0][2]).normalize();
-      const dUpLeg = swingTwistDelta(sr.upLegDir, sr.front, thighDir, thighFront, new THREE.Quaternion());
-      applyWorldDelta(S.upLeg, dUpLeg);
+      pointLeg(s, [new THREE.Vector3(...sub(kj, hj)).normalize(), new THREE.Vector3(...Rth[0])], [new THREE.Vector3(...sub(aj, kj)).normalize(), new THREE.Vector3(...Rsh[0])]);
 
-      const shinDir = _v3.set(aj[0] - kj[0], aj[1] - kj[1], aj[2] - kj[2]).normalize().clone();
-      const shinFront = new THREE.Vector3(Rsh[0][0], Rsh[0][1], Rsh[0][2]).normalize();
-      const dLeg = swingTwistDelta(sr.legDir, sr.front, shinDir, shinFront, new THREE.Quaternion());
-      applyWorldDelta(S.leg, dLeg);
-
-      // figure.js stores foot rotations relative to its own slanted rest leg. Recover the actual foot frame.
-      applyWorldDelta(S.foot, footDelta(sr.footDir, Rfo, S.sg));
-      if (S.toe) applyWorldDelta(S.toe, footDelta(sr.footDir, p.bones[o + 9][0], S.sg));
+      pointFoot(p, s);
     }
 
     root.updateMatrixWorld(true);
+  }
 
-    // 3. Stand on the floor or hang from the bar, then the arms, which reach for where the hands belong
-    if (m.p === 'bar') {
-      arms(p);
-      const lHand = BONE.sides[1].hand?.getWorldPosition(new THREE.Vector3());
-      const rHand = BONE.sides[0].hand?.getWorldPosition(new THREE.Vector3());
-      if (lHand && rHand) {
-        const curMid = lHand.add(rHand).multiplyScalar(0.5);
-        const tgtMid = lerp(p.hands[0].p, p.hands[1].p, 0.5);
-        root.position.x += tgtMid[0] - curMid.x;
-        root.position.y += tgtMid[1] - curMid.y;
-        root.position.z += tgtMid[2] - curMid.z;
-        root.updateMatrixWorld(true);
-      }
-    } else {
-      const targetFootY = Math.min(p.feet[0][1], p.feet[1][1]);
-      if (targetFootY < 16 || /^(wobble|roller|halfball)$/.test(m.id)) {      // or standing on a board
-        let modelLowY = 1e9;
-        for (const S of BONE.sides) {
-          if (S.toe) modelLowY = Math.min(modelLowY, S.toe.getWorldPosition(_v0).y - 1.1);
-          if (S.foot) modelLowY = Math.min(modelLowY, S.foot.getWorldPosition(_v0).y - 5.5);
-        }
-        if (modelLowY < 1e8) {
-          let wantY = Math.max(0, targetFootY - 7.0);
-          if (rig.sole.length) {
-            // Measure the real sole. The floor target follows the procedural ball of the lower foot.
-            let soleY = Infinity;
-            const v = new THREE.Vector3();
-            for (const [mesh, i] of rig.sole) {
-              mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld);
-              if (v.y < soleY) soleY = v.y;
-            }
-            let floorGap = Infinity;
-            for (let s = 0; s < 2; s++) {
-              const toe = p.bones[B.side + s * PER + 9][2];
-              floorGap = Math.min(floorGap, Math.max(0, Math.min(p.feet[s][1] - 7, toe[1] - 2)));
-            }
-            if (Number.isFinite(soleY)) { modelLowY = soleY; wantY = floorGap; }
-          }
-          root.position.y += wantY - modelLowY;
-          root.updateMatrixWorld(true);
-        }
-      }
+  /** Points a thigh and a shin: each is the way it goes, and the way its front faces */
+  function pointLeg(s, thigh, shin) {
+    const S = rig.BONE.sides[s], sr = rig.sideRest[s];
+    applyWorldDelta(S.upLeg, swingTwistDelta(sr.upLegDir, sr.front, thigh[0], thigh[1].normalize(), new THREE.Quaternion()));
+    applyWorldDelta(S.leg, swingTwistDelta(sr.legDir, sr.front, shin[0], shin[1].normalize(), new THREE.Quaternion()));
+  }
+  function pointFoot(p, s) {
+    const S = rig.BONE.sides[s], sr = rig.sideRest[s], o = B.side + s * PER;
+    // figure.js stores foot rotations relative to its own slanted rest leg. Recover the actual foot frame.
+    applyWorldDelta(S.foot, footDelta(sr.footDir, p.bones[o + 8][0], S.sg));
+    if (S.toe) applyWorldDelta(S.toe, footDelta(sr.footDir, p.bones[o + 9][0], S.sg));
+  }
+
+  function swing(bone, by) { bone.getWorldQuaternion(_q0); bone.parent.getWorldQuaternion(_q3); _q1.setFromAxisAngle(_v2.set(0, 0, 1), by); bone.quaternion.copy(_q3.invert().multiply(_q1).multiply(_q0)); bone.updateMatrixWorld(true); }
+  /** A straight leg lying along the floor swings from the hip until the foot is on it, not in it. A head lying back does the same from the neck. */
+  function layFlat(p, r) {
+    const { BONE } = rig, w = r.hips;
+    for (const s of [0, 1]) {
+      const S = BONE.sides[s], foot = rig.sole.filter(q => q[2] === s), near = w * (1 - ease(p.feet[s][1] - 7, 4, 14));
+      if (near < 0.001 || !foot.length) continue;
+      for (let n = 0; n < 2; n++) { const hip = jointAt(S.upLeg), a = jointAt(S.foot).x - hip.x, off = (Math.max(0, p.feet[s][1] - 7) - lowest(foot)) * near; swing(S.upLeg, clamp(off * a / (a * a + 60), -0.3, 0.3)); }
     }
-    arms(p);
+    if (r.back && rig.skull.length) { const under = Math.max(0, r.floor - lowest(rig.skull)), a = jointAt(BONE.head).x - jointAt(BONE.neck).x; if (under) swing(BONE.neck, clamp(Math.sign(a) * under * r.back / 14, -0.4, 0.4)); }
+  }
+
+  const lowest = list => { let low = Infinity; for (const [mesh, i] of list) low = Math.min(low, mesh.getVertexPosition(i, _v0).applyMatrix4(mesh.matrixWorld).y); return low; };
+  const jointAt = b => b.getWorldPosition(new THREE.Vector3());
+
+  /** Lying down or sitting on the floor: how much the back rests on it, how much the hips do, and how high it is (or the bench) */
+  function resting(m, p) {
+    const up = p.bones[B.chest][0][0][1], sh = Math.min(p.sh0[1], p.sh1[1]), pad = up > 0.7 && kitMeta.find(k => k.rest && Math.abs(p.hip[0] - k.rest[0]) < k.rest[2] + 4 && p.hip[1] > k.rest[1]), floor = pad ? pad.rest[1] : 0;
+    return { floor, back: ease(up, 0.5, 0.85) * (1 - ease(sh - floor, 13, 21)), hips: m.p === 'rower' || m.p === 'bike' ? 0 : 1 - ease(p.hip[1] - floor, 13, up < -0.5 ? 17 : 27) };
+  }
+  /** How far up the hips have to go to rest, or hover, where they were drawn */
+  function hipsOff(p, r) { const side = Math.abs(p.bones[B.pelvis][0][0][2]), want = Math.max(0, p.hip[1] - r.floor - mix(11, 13.5, side)); return r.floor + want * mix(1, rig.torso, 0.5) - lowest(rig.seat); }
+
+  /** Lying or sitting with the feet down: the feet stay where they were drawn, and the knees bend as much as these legs need. Says how much it did. */
+  function plantFeet(m, p, w) {
+    const { root, BONE } = rig, todo = [];
+    for (const s of [0, 1]) {
+      const S = BONE.sides[s], hj = p.bones[B.side + s * PER + 5][2], kj = p['knee' + s], aj = p.feet[s], a = jointAt(S.upLeg), b = jointAt(S.leg), c = jointAt(S.foot), l1 = a.distanceTo(b), l2 = b.distanceTo(c), ratio = len(sub(aj, hj)) / (len(sub(kj, hj)) + len(sub(aj, kj)));
+      const f = m.p === 'ball' ? w : w * (1 - ease(aj[1] - 7, 1, 6)) * (1 - ease(ratio, 0.94, 0.985));
+      if (f < 0.001) continue;
+      const rise = c.y - lowest(rig.sole.filter(q => q[2] === s)), y = Math.max(0, aj[1] - 7) + rise, d = ratio * (l1 + l2), dx = Math.sqrt(Math.max(0, d * d - (a.y - y) ** 2));
+      todo.push({ s, S, f, a, c, l1, l2, to: new THREE.Vector3(aj[0], y, c.z), hx: aj[0] + Math.sign(hj[0] - aj[0]) * dx, hj, kj, aj });
+    }
+    if (!todo.length) return 0;
+    const sum = todo.reduce((n, q) => n + q.f, 0), most = Math.max(...todo.map(q => q.f));
+    // Whatever lies still through the whole move, the shoulders or the hips, stays still here too
+    const now = anchor && (anchor.by === 'hip' ? jointAt(BONE.hips).x : jointAt(BONE.sides[0].arm).add(jointAt(BONE.sides[1].arm)).x / 2) - (anchor.by === 'hip' ? p.hip[0] : (p.sh0[0] + p.sh1[0]) / 2);
+    const move = todo.reduce((n, q) => n + (q.hx - q.a.x) * q.f, 0) / sum;
+    if (anchor?.seen) anchor.seen.push(now + move);
+    root.position.x += anchor && !anchor.seen ? (anchor.at - now) * w : move * most;
+    root.updateMatrixWorld(true);
+    for (const { s, S, f, l1, l2, to, hj, kj, aj } of todo) {
+      const a = jointAt(S.upLeg), goal = jointAt(S.foot).lerp(to, f), way = goal.sub(a), far = way.length() || 1, d = clamp(far, Math.abs(l1 - l2) + 0.5, l1 + l2 - 0.05);
+      way.divideScalar(far);
+      const t0 = new THREE.Vector3(...sub(kj, hj)).normalize(), s0 = new THREE.Vector3(...sub(aj, kj)).normalize(), out = t0.clone().addScaledVector(way, -t0.dot(way)).normalize();
+      const along = (l1 * l1 + d * d - l2 * l2) / (2 * d), knee = way.clone().multiplyScalar(along).addScaledVector(out, Math.sqrt(Math.max(0, l1 * l1 - along * along)));
+      const t1 = knee.clone().normalize(), s1 = way.multiplyScalar(d).sub(knee).normalize(), o = B.side + s * PER, face = (i, from, to) => new THREE.Vector3(...p.bones[o + i][0][0]).applyQuaternion(new THREE.Quaternion().setFromUnitVectors(from, to));
+      pointLeg(s, [t1, face(5, t0, t1)], [s1, face(7, s0, s1)]);
+      pointFoot(p, s);
+    }
+    root.updateMatrixWorld(true);
+    return most;
+  }
+
+  /** Puts the lowest part of the body on the floor, or as far above it as it was drawn */
+  function stand(m, p, knees = false) {
+    if (m.p === 'bike' || m.p === 'rower') return;                       // the seat holds them, not the feet
+    const { root, BONE } = rig, targetFootY = Math.min(p.feet[0][1], p.feet[1][1]);
+    const share = m.p === 'treadmill' || m.p === 'treadmillUp' || /^(wobble|roller|halfball)$/.test(m.id) ? 1 : 1 - ease(targetFootY, 14, 30);      // a belt or a board is as good as the floor
+    if (!share) return;
+    let low = Infinity, want = Infinity;
+    const v = new THREE.Vector3(), at = list => { for (const [mesh, i] of list) low = Math.min(low, mesh.getVertexPosition(i, v).applyMatrix4(mesh.matrixWorld).y); };
+    for (let s = 0; s < 2; s++) want = Math.min(want, Math.max(0, Math.min(p.feet[s][1] - 7, p.bones[B.side + s * PER + 9][2][1] - 2)));
+    at(rig.sole);
+    if (knees) { at(rig.legs); want = Math.max(0, Math.min(want, p.knee0[1] - 6, p.knee1[1] - 6)); }
+    if (!Number.isFinite(low)) low = Math.min(...BONE.sides.map(S => S.foot.getWorldPosition(v).y - 5.5));
+    root.position.y += (want - low) * share;
+    root.updateMatrixWorld(true);
   }
 
   function clearGroup(grp, disposeGeo = false) {
@@ -839,59 +1020,16 @@ export function createGlbStage(canvas, helpers) {
     clearGroup(kitGroup, true);
     clearGroup(pathGroup, false);
 
+    playing = m;
     const K = kitOf(m);
     const pts = [];
     const put = (p, r) => pts.push([p, r]);
 
-    for (let i = 0; i < 32; i++) {
-      const p = solve(m, m.s * i / 32, 0.5);
-      put(p.head, 15);
-      put(p.hip, 10);
-      for (const s of [0, 1]) {
-        put(p['sh' + s], 6);
-        put(p['knee' + s], 5);
-        put(p.hands[s].el, 4);
-        put(p.hands[s].g, 5);
-        const f = p.bones[B.side + s * PER + 8][0];
-        const h = p.hands[s];
-        for (const [a, b] of [[-5, -5], [13, -5], [0, 2]]) put(add(p.feet[s], mv(f, [a, b, 0])), 4.5);
-        if (h.curl < 1) put(add(h.p, h.R[1], 12), 3);
-      }
-      p.loads.forEach(l => put(l.g === 'bell' ? add(l.p, l.R[1], -14.4 * l.s) : l.p, 11 * l.s));
-    }
-
     const heart = l => (l.g === 'bell' ? add(l.p, l.R[1], -14.4 * l.s) : l.p);
-    path = [];
-    if (ROUTE.has(m.id)) {
-      const way = Array.from({ length: 97 }, (_, i) => {
-        const p = solve(m, m.s * i / 96, 0.5);
-        return heart(p.loads[p.loads.length - 1]);
-      });
-      for (const p of way) if (path.every(q => len(sub(p, q)) > 6.2)) path.push(p);
-      for (const q of path) {
-        const dotMesh = new THREE.Mesh(sphereGeo, propMats.accent);
-        dotMesh.position.set(q[0], q[1], q[2]);
-        dotMesh.scale.setScalar(1.25);
-        pathGroup.add(dotMesh);
-      }
-    }
-
-    kitHasMat = K.mat;
-    if (K.mat) {
-      let a = 1e3, b = -1e3;
-      for (const [p, r] of pts) if (p[1] < 45) { a = Math.min(a, p[0] - r); b = Math.max(b, p[0] + r); }
-      const matGeo = new THREE.BoxGeometry(b - a + 10, 2.5, 52);
-      const matMesh = new THREE.Mesh(matGeo, propMats.mat);
-      matMesh.position.set((a + b) / 2, -1.25, 0);
-      matMesh.receiveShadow = true;
-      kitGroup.add(matMesh);
-      put([a - 5, -2.5, -26], 0.5);
-      put([b + 5, 0, 26], 0.5);
-    }
-
     kitMeta = [];
     for (const k of K.L) {
       if (k.mesh) {
+        const box = k.p && (k.c === 'pad' || k.c === 'cork') ? [0, 1].map(i => k.mesh.V.reduce((q, v) => Math.max(q, Math.abs(v[i])), 0)) : null;
         const geo = toBufferGeometry(k.mesh);
         const mesh = new THREE.Mesh(geo, propMats[k.c] || propMats.frame);
         mesh.castShadow = k.c !== 'mat';
@@ -908,7 +1046,7 @@ export function createGlbStage(canvas, helpers) {
           }
         }
         kitGroup.add(mesh);
-        kitMeta.push({ ...k, mesh: null, threeObj: mesh });
+        kitMeta.push({ ...k, mesh: null, threeObj: mesh, rest: box && [k.p[0], k.p[1] + box[1], box[0]] });
       } else {
         if (k.ball) {
           for (const s of [-1, 1]) {
@@ -924,6 +1062,55 @@ export function createGlbStage(canvas, helpers) {
         }
         kitMeta.push(k);
       }
+    }
+
+    // Lying down, the shoulders or the hips stay where they are for the whole move. Where that is for this body is found first
+    anchor = null;
+    still = [null, null];
+    weigh(m);
+    if (rig) {
+      const all = Array.from({ length: 12 }, (_, i) => solve(m, m.s * i / 12, 0.5)), down = all.map(p => resting(m, p)), by = down.every(r => r.back > 0.95) && down.some(r => r.hips < 0.9) ? 'shoulders' : down.every(r => r.hips > 0.95) ? 'hip' : null;
+      if (by) { anchor = { by, seen: [] }; for (let i = 0; i < 12; i++) applyPose(m, m.s * i / 12); anchor = anchor.seen.length ? { by, at: anchor.seen.reduce((a, b) => a + b) / anchor.seen.length } : null; }
+      for (const s of [0, 1]) if (all.every(p => p.hands[s].p[1] < 5 && len(sub(p.hands[s].p, all[0].hands[s].p)) < 2) && weights.every(w => w[s] < 0.05)) {
+        const at = all.map((_, i) => applyPose(m, m.s * i / 12).hands[s].p);
+        still[s] = [0, 1, 2].map(k => at.reduce((n, q) => n + q[k], 0) / at.length);
+      }
+    }
+
+    path = [];
+    if (ROUTE.has(m.id)) {
+      const way = Array.from({ length: 61 }, (_, i) => {
+        const { loads } = applyPose(m, m.s * i / 60);
+        return heart(loads[loads.length - 1]);
+      });
+      for (const p of way) if (path.every(q => len(sub(p, q)) > 6.2)) path.push(p);
+      for (const q of path) {
+        const dotMesh = new THREE.Mesh(sphereGeo, propMats.accent);
+        dotMesh.position.set(q[0], q[1], q[2]);
+        dotMesh.scale.setScalar(1.25);
+        pathGroup.add(dotMesh);
+      }
+    }
+
+    // Everywhere this body, and what it holds, goes in a whole rep, so the picture is set once and nothing leaves it
+    const body = [], v = new THREE.Vector3();
+    if (rig) for (let i = 0; i < 24; i++) {
+      const p = applyPose(m, m.s * i / 24);
+      for (const [mesh, k] of rig.outline) body.push([mesh.getVertexPosition(k, v).applyMatrix4(mesh.matrixWorld).toArray(), 0.5]);
+      p.loads.forEach(l => put(heart(l), 11 * l.s));
+    }
+    pts.push(...body);
+
+    kitHasMat = K.mat;
+    if (K.mat) {
+      let a = 1e3, b = -1e3;
+      for (const [p, r] of body) if (p[1] < 45) { a = Math.min(a, p[0] - r); b = Math.max(b, p[0] + r); }
+      const matGeo = new THREE.BoxGeometry(b - a + 10, 2.5, 52);
+      const matMesh = new THREE.Mesh(matGeo, propMats.mat);
+      matMesh.position.set((a + b) / 2, -1.25, 0);
+      matMesh.receiveShadow = true;
+      kitGroup.add(matMesh);
+      for (const x of [a - 5, b + 5]) for (const y of [-2.5, 0]) for (const z of [-26, 26]) put([x, y, z], 0.5);
     }
 
     cam = { pts };
@@ -988,7 +1175,7 @@ export function createGlbStage(canvas, helpers) {
       const kind = l.g === 'bell' || l.g === 'db' ? l.g : 'other', n = used[kind]++;
       let obj = pool[kind][n];
       if (!obj) {
-        obj = kind === 'bell' ? makeKettlebellGroup(propMats.iron, propMats.band) : kind === 'db' ? makeDumbbellGroup(propMats.iron, propMats.steel, propMats.band) : new THREE.Mesh(sphereGeo, propMats.iron);
+        obj = kind === 'bell' ? makeKettlebellGroup(propMats.iron, propMats.band) : kind === 'db' ? makeDumbbellGroup(propMats.iron, propMats.steel, propMats.band) : makeWheelGroup(propMats.iron, propMats.steel);
         obj.castShadow = true;
         pool[kind].push(obj);
         loadGroup.add(obj);
@@ -1062,7 +1249,7 @@ export function createGlbStage(canvas, helpers) {
           dynGroup.add(part);
         } else if (q.t === 'circle') {
           const sp = new THREE.Mesh(sphereGeo, propMats[k.c] || propMats.accent);
-          sp.position.set(g(0), g(1), 0);
+          sp.position.set(g(0) + (p.roll || 0), g(1), 0);
           sp.scale.setScalar(v[2]);
           dynGroup.add(sp);
         } else if (m.id === 'overband') {
@@ -1089,7 +1276,7 @@ export function createGlbStage(canvas, helpers) {
     spin,
     camera: () => cam,
     turned() { if (cam) cam.asp = 0; },
-    setWho(model) { setupRig(model); },
+    setWho(model) { setupRig(model); if (playing) setMove(playing); },      // somebody else may need more room
     setMove,
     look(view, col) {
       if (!cam) return;
@@ -1105,8 +1292,7 @@ export function createGlbStage(canvas, helpers) {
         height = h;
         renderer.setSize(w, h, false);
       }
-      const p = solve(m, t, effort, life);
-      applyPose(m, p);
+      const p = poseFrom(m, t, solve(m, t, effort, life));
       updateProps(m, p);
 
       const { c, dir, right, D } = camera(w / h);
