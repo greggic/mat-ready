@@ -17,6 +17,7 @@ import { createCoach, viewOf } from '../core/voice.js';
 import { CHECKIN, FLAGS } from '../core/coach.js';
 import { loadWords, loadOf, kgOf } from '../core/app-bare/join.js';
 import { joinFrom } from './begin.js';
+import { askAbout, tap, act, okay as feltOkay, inWords as feltWords } from './felt.js';
 import { finishWith, reaches, onlyStretch, BLOCK as STRETCH } from './stretch.js';
 import { createBell, effortColour } from './bell.js';
 import { marksFor, markInWords, COLOUR_WORDS } from './marks.js';
@@ -61,7 +62,7 @@ const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x), num = x =>
 const lapItem = x => isObj(x) && load(x.load);
 export function readable(e) {
   if (!isObj(e) || e.gone) return isObj(e);
-  if (e.type === 'session') return text(e.name) && text(e.version) && num(e.effort) && (e.coach == null || isObj(e.coach)) && (e.planned == null || isObj(e.planned)) && all(e.sets, s => isObj(s) && typeof s.move === 'string' && num(s.did) && num(s.target) && text(s.side) && load(s.load))
+  if (e.type === 'session') return text(e.name) && text(e.version) && num(e.effort) && feltOkay(e.felt) && (e.coach == null || isObj(e.coach)) && (e.planned == null || isObj(e.planned)) && all(e.sets, s => isObj(s) && typeof s.move === 'string' && num(s.did) && num(s.target) && text(s.side) && load(s.load))
     && all(e.circuits, c => isObj(c) && ['rounds', 'items', 'time', 'seconds', 'index', 'target'].every(k => num(c[k])) && text(c.block)) && all(e.laps, l => isObj(l) && Array.isArray(l.items) && l.items.every(lapItem) && Array.isArray(l.splits) && l.splits.every(num) && all(l.before, b => isObj(b) && Array.isArray(b.items) && b.items.every(lapItem)));
   if (e.type === 'setting' && e.name === 'classes') return isObj(e.value) && text(e.value.from) && Array.isArray(e.value.days) && e.value.days.every(d => Number.isInteger(d) && d >= 0 && d < 7);
   if (e.type === 'setting' && /^checkin:/.test(e.name)) return e.value == null || isObj(e.value);
@@ -147,7 +148,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     closeMove(); counted = screen === 'live' && main.dataset.screen === 'ready' ? live?.scene ?? null : null; if (wall) { wall.destroy(); wall = null; } live = null; if (screen !== 'finish') over = null;
     const forge = ROOM[screen] === 'forge'; document.body.dataset.room = forge ? 'forge' : 'day'; theme(forge ? ROOMS.forge.field : ROOMS.day.field);
     const was = main.dataset.screen, scrolled = was === screen ? main.querySelector('.body')?.scrollTop || 0 : 0; main.dataset.screen = screen; if (was !== screen) { changedAt = now(); edit = null; fixOpen = false; }
-    main.replaceChildren(({ checkin, home, session: sessionScreen, pour: pourScreen, ready: liveScreen, live: liveScreen, finish: finishScreen, ended: endedScreen, saved: savedScreen, bells: bellsScreen, settings: settingsScreen, tell: tellScreen }[screen])()); if (screen !== 'live') dress();
+    main.replaceChildren(({ checkin, home, session: sessionScreen, pour: pourScreen, ready: liveScreen, live: liveScreen, week: weekScreen, day: dayScreen, finish: finishScreen, ended: endedScreen, saved: savedScreen, bells: bellsScreen, settings: settingsScreen, tell: tellScreen }[screen])()); if (screen !== 'live') dress();
     if (screen === 'live' || screen === 'ready') { canvas.style.visibility = 'hidden'; stage = null; bell?.sleep(); paint(); poke(); return; }
     const b = main.querySelector('.body'); if (b && scrolled) b.scrollTop = scrolled;
     const inst = was !== screen, day = join.day(date).pos.day;
@@ -218,7 +219,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     }
     const mine = logged.map(e => markFor(e.id)).find(Boolean);
     return page('home', {
-      top: [tag() || h('span', { class: 'word' }, 'Mat ready'), h('nav', { 'aria-label': 'Screens' }, button('Your bells', () => go('bells')), button('Settings', () => go('settings')))],
+      top: [tag() || h('span', { class: 'word' }, 'Mat ready'), h('nav', { 'aria-label': 'Screens' }, !d.over && button('Your week', () => { weekOn = 0; go('week'); }), button('Your bells', () => go('bells')), button('Settings', () => go('settings')))],
       body: [notices(d), h('p', { class: 'when' }, d.over ? dateText(date) : `${dateText(date)}. Week ${d.pos.week + 1} of ${join.weeks}`), title(name, { class: name.length > 20 ? 'long' : null }),
         can && h('p', { id: 'version', class: 'meta' }, d.version !== 'full' && !d.planEasy && `${VERSION[d.version]}. `, h('b', {}, `${d.minutes} minutes`), `. ${effortWords(d.effort, d.session?.type)}`),
         h('p', { id: 'why' }, d.over && !logged.length ? 'You have done the plan. Every mark is on your bells.' : why, moved(w) && !d.over && [' ', button('Why the week moved', () => { const p = root.querySelector('.dayline'); p.classList.remove('auto'); p.scrollIntoView({ block: 'nearest' }); }, { class: 'move why' })]), !can && d.notes.map(n => h('p', {}, n)), d.classToday && !logged.length && classForm(), !d.over && week(w), can && picker(), small.length > 0 && h('div', { class: 'small' }, small)],
@@ -227,11 +228,39 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   }
   /* The coach's line and the week shown can disagree. What is shown is what he will be given, so then the line is left out */
   const moved = w => /running as planned/.test(w.why) || [...w.why.matchAll(/(?:\bso |\band )([^,]+?) (?:moves )?to (\w+day)\b/g)].some(([, name, to]) => w.days.some(x => x.name === to && x.title !== name)) ? '' : w.why;
-  /* Six days, each a block that fills with the colour of its mark once it is done. A missed day is only an empty one. */
+  /* ---------- the week, and any day in it ---------- */
+  let weekOn = 0, peek = null, peekFrom = 'home';
+  const weekAt = n => { if (!n) return join.week(date); const first = addDays(plan.start, (join.day(date).pos.week + n) * 7); const w = join.week(first); return { ...w, days: w.days.map(x => ({ ...x, isToday: x.date === date })) }; };
+  /* One word for the kind of day it is */
+  const KIND = { strength: 'Lift', easy: 'Easy', hard: 'Hard' }, kindOf = x => x.status === 'class' ? 'Class' : !x.session ? 'Off' : x.session.day === 4 ? 'Loosen' : KIND[x.session.type] || '';
+  const DID = { done: ', done', missed: ', not done' }, titleOf = x => x.title || (x.status === 'class' ? 'Class' : 'Day off'), markOn = x => doneOn(x.date).map(e => markFor(e.id)).find(Boolean);
+  /** A day he has tapped: his mark if he has done it, today's own page if it is today, and what is coming if it is not here yet */
+  function openDay(x, from) { const got = markOn(x); if (got) { go('bells'); return pick(got.id); } if (x.isToday && join.day(date, { atMost }).segments) return go('session'); peek = x; peekFrom = from; go('day'); }
+  /* Seven days, each a block with the kind of day in it, that fills with the colour of its mark once it is done. Tap one to see what is in it. */
   function week(w) {
-    const line = h('p', { class: 'dayline auto', 'aria-live': 'polite' }), words = x => `${x.name}: ${x.title || (x.status === 'class' ? 'class' : 'day off')}${{ done: ', done', missed: ', not done' }[x.status] || ''}.`; put(line, moved(w));
-    const days = w.days.slice(0, 6).map(x => { const got = doneOn(x.date).map(e => markFor(e.id)).find(Boolean), b = button('', () => { line.classList.remove('auto'); put(line, words(x)); for (const q of box2.children) q.setAttribute('aria-pressed', q === b); if (got) { go('bells'); pick(got.id); } }, { class: x.status, 'aria-label': words(x), 'aria-current': x.isToday ? 'date' : null, style: x.status === 'done' ? `--mark:${effortColour(got?.effort)}` : null }); b.append(h('span', {}, x.name.slice(0, 3)), h('i')); return b; });
-    const box2 = h('div', { class: 'week', role: 'group', 'aria-label': 'This week' }, days); return [box2, line];
+    const line = h('p', { class: 'dayline auto' }); put(line, moved(w));
+    const days = w.days.map(x => { const got = markOn(x), c = x.status === 'done' ? effortColour(got?.effort) : null; return h('button', { type: 'button', onclick: () => openDay(x, 'home'), class: x.status, 'aria-label': `${x.name}: ${titleOf(x)}${DID[x.status] || ''}.`, 'aria-current': x.isToday ? 'date' : null, style: c ? `--mark:${c};--on:${textOn(c)}` : null }, h('span', {}, x.name.slice(0, 3)), h('i', {}, kindOf(x))); });
+    return [h('div', { class: 'week', role: 'group', 'aria-label': 'This week. Tap a day to see what is in it' }, days), line];
+  }
+  function weekScreen() {
+    const w = weekAt(weekOn), n = join.day(date).pos.week + weekOn + 1, why = weekOn ? '' : moved(w), block = plan.blocks.find(b => b.weeks.includes(n));
+    return page('weeks', { bellSpace: false, top: [backTo(), tag()],
+      body: [h('p', { class: 'when' }, `Week ${n} of ${join.weeks}. ${block.name}`), title(weekOn === 0 ? 'Your week' : weekOn === 1 ? 'Next week' : `Week ${n}`), why && h('p', {}, why), h('p', {}, 'Tap a day to see every step.'),
+        h('ol', { class: 'days' }, w.days.map(x => {
+          const now1 = x.isToday && join.day(date, { atMost }), d = x.status === 'done' ? null : now1?.segments ? now1 : join.preview(x, date), got = markOn(x), log = doneOn(x.date), about = d ? focusFor(d).what : x.status === 'class' ? 'The class is your session' : log.length ? facts(log[0]) : 'Walk, eat, sleep';
+          return h('li', {}, h('button', { type: 'button', class: x.status, 'aria-current': x.isToday ? 'date' : null, onclick: () => openDay(x, 'week') },
+            h('span', { class: 'on' }, h('b', {}, x.name.slice(0, 3)), shortDate(x.date)), h('span', { class: 'do' }, h('b', {}, titleOf(x)), h('span', {}, about)),
+            h('span', { class: 'much' }, x.isToday && h('em', {}, 'Today'), x.status === 'done' ? h('em', { style: `background:${effortColour(got?.effort)};color:${textOn(effortColour(got?.effort))}` }, 'Done') : x.status === 'missed' ? 'Not done' : d && `${d.minutes} min`)));
+        }))],
+      foot: [button(weekOn > 1 ? 'Week before' : 'This week', () => { weekOn--; show(); }, { class: 'side', disabled: !weekOn }), button(weekOn ? 'Week after' : 'Next week', () => { weekOn++; show(); }, { class: 'side', disabled: n >= join.weeks })] });
+  }
+  function dayScreen() {
+    const x = peek, d = x && join.preview(x, date), to = button(peekFrom === 'week' ? 'Back to the week' : 'Back', () => go(peekFrom), { class: 'side' }); if (!x) { screen = 'home'; return home(); }
+    const when = `${dateText(x.date)}${x.status === 'missed' ? '. Not done' : x.isToday ? '. Today' : ''}`;
+    if (!d) return page('day', { bellSpace: false, top: [backTo(peekFrom), tag()], body: [h('p', { class: 'when' }, when), title(titleOf(x)), h('p', { id: 'why' }, x.status === 'class' ? 'The class is your session that day.' : 'Nothing to do. Walk, eat, sleep.')], foot: [to] });
+    return page('day', { bellSpace: false, top: [backTo(peekFrom), tag()],
+      body: [h('p', { class: 'when' }, when), title(d.session.name, { class: d.session.name.length > 18 ? 'long' : null }), h('p', { class: 'meta' }, h('b', {}, `${d.minutes} minutes`), `. ${effortWords(d.effort, d.session.type)}`), briefOf(d), focusFor(d).think !== d.session.why && h('p', {}, d.session.why),
+        d.tests.length > 0 && testsOfDay(d), stepsOfDay(d), x.status !== 'missed' && h('p', { class: 'hint' }, 'This is how it stands now. Your weights, and how you feel on the day, can change it.')], foot: [to] });
   }
   function classForm() {
     const f = h('form', { class: 'class', onsubmit: e => { e.preventDefault(); const d = new FormData(f); join.logClass(date, { minutes: +d.get('minutes') || 60, effort: +d.get('effort') || null }); show(); } },
@@ -243,22 +272,26 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   /* The figure has a kickstand deadlift of its own, which the move files do not */
   const drawing = id => { const d = join.drawing(id), own = d.standIn && figure?.move && !figure.borrowed(id) ? figure.move(id) : null; return own ? { move: own, standIn: false } : d; };
   const moveButton = (id, words, stretch) => join.drawing(id).move ? button(words ?? join.name(id), () => openMove(id, stretch), { class: 'move' }) : h('span', { class: 'move' }, words ?? join.name(id));
+  const briefOf = (d, words = 'The focus') => { const focus = focusFor(d); return h('div', { class: 'brief' }, h('section', { class: 'focus' }, h('h2', {}, words), h('b', {}, focus.what), h('p', {}, focus.think)), h('section', {}, h('h2', {}, 'What you need'), h('ul', { class: 'kit' }, kitFor(d.segments, plan.moves).map(k => h('li', {}, k))))); };
+  const testsOfDay = (d, words = 'Tests') => [h('h2', {}, words), h('ul', { class: 'plainlist' }, d.tests.map(t => h('li', {}, h('b', {}, t.name), '. ' + t.how)))];
+  function stepsOfDay(d) {
+    const groups = []; for (const s of d.segments) { if (s.change) continue; const g = groups[groups.length - 1]; g && g.name === s.block && !s.items ? g.list.push(s) : groups.push({ name: s.block, list: [s] }); }
+    const step = s => h('li', {}, h('span', { class: 'time' }, clockText(s.seconds)), h('div', {}, s.move ? moveButton(s.move, undefined, s.block === STRETCH || undefined) : h('span', { class: 'move' }, s.kind === 'rest' ? 'Rest' : s.block), s.text && h('p', {}, s.text)));
+    return [h('h2', {}, 'Every step'), h('p', {}, `Tap a move to see it done.${d.segments.some(s => s.change) ? ' You also get 5 or 10 seconds to move from one to the next.' : ''}`),
+      groups.map(g => h('section', { class: 'block' }, h('h3', {}, g.name), g.list[0].items ? [h('p', {}, `${clockText(g.list[0].seconds)}${g.list[0].rounds ? `, ${some(g.list[0].rounds, 'round')}` : ', as many rounds as you can'}`), h('ol', {}, g.list[0].items.map(i => h('li', {}, h('div', {}, moveButton(i.move), h('p', {}, i.text)))))] : h('ol', {}, g.list.map(step))))];
+  }
   function sessionScreen() {
     const d = join.day(date, { atMost }); if (!d.segments) { screen = 'home'; return home(); }
-    const groups = []; for (const s of d.segments) { const g = groups[groups.length - 1]; g && g.name === s.block && !s.items ? g.list.push(s) : groups.push({ name: s.block, list: [s] }); }
-    const focus = focusFor(d), step = s => h('li', {}, h('span', { class: 'time' }, clockText(s.seconds)), h('div', {}, s.move ? moveButton(s.move, undefined, s.block === STRETCH || undefined) : h('span', { class: 'move' }, s.kind === 'rest' ? 'Rest' : s.block), s.text && h('p', {}, s.text)));
     return page('session', {
       bellSpace: false, top: [backTo(), tag()],
-      body: [h('p', { class: 'when' }, `${VERSION[d.version]}, ${d.minutes} minutes. ${effortWords(d.effort, d.session?.type)}`), title(d.session.name), h('div', { class: 'brief' }, h('section', { class: 'focus' }, h('h2', {}, 'Today’s focus'), h('b', {}, focus.what), h('p', {}, focus.think)),
-        h('section', {}, h('h2', {}, 'What you need'), h('ul', { class: 'kit' }, kitFor(d.segments, plan.moves).map(k => h('li', {}, k))))),
+      body: [h('p', { class: 'when' }, `${VERSION[d.version]}, ${d.minutes} minutes. ${effortWords(d.effort, d.session?.type)}`), title(d.session.name), briefOf(d, 'Today’s focus'),
         h('p', { class: 'folkline' }, `${PEOPLE[whoNow()].name} is showing you the moves today. `, button('Change', openPeople, { class: 'quiet', 'aria-label': 'Change who shows you the moves' })),
         !isPlain(d) && h('p', { id: 'why' }, d.why), d.notes.map(n => h('p', {}, n)),
         heartBox(),
         d.weights.length > 0 && [h('h2', {}, 'Your weights'), h('ul', { class: 'weights' }, d.weights.map(weightLine))],
         d.alt && [h('h2', {}, 'Machine'), h('div', { class: 'opts n3 alone' }, d.alt.slice().sort().map(a => h('label', {}, h('input', { type: 'radio', name: 'machine', value: a, checked: a === d.alt[0], onchange: () => { store.set('machine', a); show(); } }), h('span', {}, join.name(a)))))],
-        d.tests.length > 0 && [h('h2', {}, 'Tests today'), h('ul', { class: 'plainlist' }, d.tests.map(t => h('li', {}, h('b', {}, t.name), '. ' + t.how)))],
-        h('h2', {}, 'Every step'), h('p', {}, 'Tap a move to see it done.'),
-        groups.map(g => h('section', { class: 'block' }, h('h3', {}, g.name), g.list[0].items ? [h('p', {}, `${clockText(g.list[0].seconds)}${g.list[0].rounds ? `, ${some(g.list[0].rounds, 'round')}` : ', as many rounds as you can'}`), h('ol', {}, g.list[0].items.map(i => h('li', {}, h('div', {}, moveButton(i.move), h('p', {}, i.text)))))] : h('ol', {}, g.list.map(step)))),
+        d.tests.length > 0 && testsOfDay(d, 'Tests today'),
+        stepsOfDay(d),
         h('details', {}, h('summary', {}, 'Keep yourself safe'), safety())],
       foot: [startButton(d)],
     });
@@ -372,7 +405,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
      the weight. 5 or more, up one, and no more than two steps up in a session. Asked while he rests, or as the next step begins. */
   function asked(s) {
     if (s.status !== 'running' || s.circuit) return null;
-    const i = rested === s.index ? s.index : s.segment.kind === 'rest' || s.elapsed < 20 ? s.index - 1 : -1, x = s.segments[i];
+    const prev = s.segments[s.index - 1]?.change ? s.index - 2 : s.index - 1, i = rested === s.index ? s.index : s.segment.kind === 'rest' || s.elapsed < 20 ? prev : -1, x = s.segments[i];
     return x?.reps && /how many more could you do/i.test(x.text) && join.weighed(x) && s.meta.left?.[i] == null ? { i, x } : null;
   }
   function answer(by) {
@@ -404,11 +437,11 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     const ready = s.status === 'ready', paused = s.status === 'paused', c = s.circuit, one = c ? c.items[c.item] : s.segment, resting = s.segment.kind === 'rest' || rested === s.index;
     if (rested != null && rested !== s.index) rested = null;
     const armed = l.armed > now(); put(l.end, armed ? 'Tap again to end' : ready ? 'Cancel' : 'End'); l.end.classList.toggle('armed', armed);
-    put(l.pause, ready ? 'Not yet' : paused ? 'Carry on' : 'Pause'); put(l.main, ready ? 'Go now' : c ? 'Done' : setWithRest(s) && rested !== s.index ? 'Done, rest' : s.next ? resting ? 'Skip the rest' : 'Next' : 'Finish');
+    put(l.pause, ready ? 'Not yet' : paused ? 'Carry on' : 'Pause'); put(l.main, ready ? 'Go now' : c ? 'Done' : setWithRest(s) && rested !== s.index ? 'Done, rest' : s.segment.change ? 'I’m ready' : s.next ? resting ? 'Skip the rest' : 'Next' : 'Finish');
     l.main.disabled = !(s.status === 'running' || ready); l.main.hidden = paused; l.back.hidden = paused || ready;
     if (message && message === leaving?.words && now() - leaving.at >= 4000) message = ''; l.skip.hidden = !c; l.rewind.hidden = !s.canRewind; l.all.hidden = !(paused && s.meta.ranOn); l.seen.hidden = !l.all.hidden; const q0 = asked(s); l.ask.hidden = !q0; if (q0) put(l.asks, q0.i === s.index ? 'How many more could you have done?' : `${join.name(q0.x.move)}: how many more could you have done?`); put(l.note, message); l.toast.hidden = !message && !s.canRewind && l.all.hidden; l.more.hidden = !paused;
-    const mins = Math.ceil(s.sessionLeft / 60); l.left.replaceChildren(ready ? `${mins} min` : `${mins} min left`, ...(demo ? [' ', tag()] : [])); l.bar.style.transform = `scaleX(${(s.progress || 0).toFixed(4)})`;
-    put(l.step, `Step ${s.index + 1} of ${s.count}. ${s.segment.block}${c ? `. ${some(c.rounds, 'round')} done${c.target ? ` of ${c.target}` : ''}` : ''}.`);
+    const mins = Math.ceil(s.sessionLeft / 60); l.left.replaceChildren(ready ? `${mins} min` : `${mins} min to go`, ...(demo ? [' ', tag()] : [])); l.bar.style.transform = `scaleX(${(s.progress || 0).toFixed(4)})`;
+    const real = s.segments.filter(x => !x.change), on = s.segment.change ? s.next : s.segment; put(l.step, `Step ${real.indexOf(on) + 1} of ${real.length}. ${s.segment.block}${c ? `. ${some(c.rounds, 'round')} done${c.target ? ` of ${c.target}` : ''}` : ''}.`);
     /* Resting, the weight on offer is the next set's. The one he has done keeps what he did it with */
     const from = resting && !c ? s.index + 1 : s.index, set = from > s.index ? s.segments[from] || {} : one, k = [from, set.move, set.text, paused].join('|'); if (k !== l.key) {
       l.key = k; const key = join.weightKey(set, !!c), all = !set.items && join.weighed(set) ? join.steps(set.move) : [], load = set.kg || kgOf({ lb: set.lb }), i = all.findIndex(x => kgOf(x) === load); l.weight.hidden = !all.length;
@@ -449,12 +482,12 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     const s = engine.state(), r = engine.result(); if (!r || s.status !== 'finished') return null;
     store.refresh(); const had = store.find(r.runId); if (had && !had.open && (had.seconds ?? 0) >= r.seconds) return { entry: had, already: true, saved: store.retry() };      // another tab has saved it
     if (form?.runId !== r.runId) {
-      form = { runId: r.runId, effort: had?.effort ?? null, rows: join.rows(r, s.segments), tests: { ...had?.testing } };
+      form = { runId: r.runId, effort: had?.effort ?? null, rows: join.rows(r, s.segments), tests: { ...had?.testing }, felt: { ...had?.felt } };
       for (const x of form.rows) if (!x.did && s.meta.repsDone?.includes(x.index)) x.did = x.target;      // he said the reps were done, however quick he was
       if (had?.sets?.length === form.rows.length) form.rows.forEach((x, i) => { x.did = had.sets[i].did; x.load = had.sets[i].load; });      // back after a reload: what he had already put right
       form.groups = groupsOf(form.rows);
     }
-    const extra = { ...join.logExtra(s.meta, r, form.rows, { effort: form.effort }), laps: lapsToSave(s.meta.laps, r), times: timesOf(r, s.segments, form.rows, s.meta.tapped), tapped: undefined, ...(pulse ? { heart: fuller(pulse.between(r.startedAt, r.endedAt), had?.heart) } : {}), ranOn: undefined, left: undefined, ups: undefined, repsDone: undefined, ...(open ? { open: true, testing: form.tests } : {}) };
+    const extra = { ...join.logExtra(s.meta, r, form.rows, { effort: form.effort }), felt: Object.keys(form.felt).length ? form.felt : undefined, laps: lapsToSave(s.meta.laps, r), times: timesOf(r, s.segments, form.rows, s.meta.tapped), tapped: undefined, ...(pulse ? { heart: fuller(pulse.between(r.startedAt, r.endedAt), had?.heart) } : {}), ranOn: undefined, left: undefined, ups: undefined, repsDone: undefined, ...(open ? { open: true, testing: form.tests } : {}) };
     const entry = store.addSession(r, extra); return { entry, saved: store.retry() };
   }
   /* The screen says DONE, its heat gathers into the bell, and his mark is cut. A tap goes straight to the form. */
@@ -496,6 +529,13 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     input.onkeydown = e => { const by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key]; if (!by) return; e.preventDefault(); to((input.classList.contains('unset') ? 5 : Math.round(+input.value)) + by, true); keepSoon(); };
     say(value); return h('div', { class: 'effort' }, h('h2', {}, 'How hard was it?'), out, input, h('div', { class: 'ends', 'aria-hidden': 'true' }, h('span', {}, '1'), asked && h('span', {}, `The plan asked for ${asked}`), h('span', {}, '10')));
   }
+  /* How each move felt. Only what was off needs a tap, so most days it is none */
+  const WAYS = [['easy', 'Too easy'], ['hard', 'Too hard'], ['long', 'Too long'], ['short', 'Too short']];
+  function feltBox(result, segments) {
+    const list = askAbout(result, segments), row = (key, name, ways) => { const b = ways.map(([w, words]) => button(words, () => { form.felt = tap(form.felt, key, w); mark(); keepSoon(); }, { 'aria-label': `${name}: ${words.toLowerCase()}` })), mark = () => b.forEach((e, i) => e.setAttribute('aria-pressed', String(!!form.felt[key]?.includes(ways[i][0])))); mark(); return h('li', {}, h('b', {}, name), h('div', { class: `ways4 n${ways.length}` }, b)); };
+    const work = list.filter(x => !x.stretch), mat = list.filter(x => x.stretch);
+    return h('section', { class: 'felt' }, h('h2', {}, 'How was each part?'), h('p', {}, 'Tap anything that was off. Leave the rest.'), h('ul', {}, row('all', 'The whole workout', WAYS), work.map(x => row(x.key, join.name(x.move), WAYS))), mat.length > 0 && [h('h3', {}, 'Stretches'), h('ul', {}, mat.map(x => row(x.key, join.name(x.move), WAYS.slice(2))))]);
+  }
   function finishScreen() {
     const s = engine.state(), r = engine.result(); if (!r) { screen = 'home'; return home(); }
     if (form?.runId !== r.runId || !store.find(r.runId)) keep();
@@ -509,6 +549,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
         r.awaySeconds > 60 && h('div', { class: 'box' }, h('p', {}, `The clock ran on for ${awayText(r.awaySeconds)} while the phone was away.`), s.canRewind && h('div', { class: 'row' }, button('Go back to where I was', rewind))),
         effortSlider(form.effort, s.meta.planned?.effort, n => { form.effort = n; if (m) bell?.colour(m.id, n); }),
         mine.length > 0 && h('section', { class: 'tests' }, h('h2', {}, mine.length > 1 ? 'Your tests' : 'Your test'), mine.map(t => { const was = store.tests(t.id).pop(); return h('div', {}, stepper(`${t.name}, ${t.unit}`, form.tests[t.id], v => { form.tests[t.id] = v; }, { step: 1 }), was && h('p', {}, `Last time: ${was.value}.`)); })),
+        feltBox(r, s.segments),
         (circuits.length > 0 || sets.length > 0) && h('details', { open: missed, class: 'fix', ontoggle: e => { fixOpen = e.target.open; } }, h('summary', {}, 'Anything different?'), h('p', {}, sets.length ? 'Filled in with what was asked for. Change what was not.' : 'Change it if you missed a tap.'), circuits, sets),
         h('p', {}, button('Not finished, go back', () => { if (engine.back()) { voice.undoFinish(); shell.session.begin(); go('home'); } }, { class: 'quiet' }))],
       foot: [message && h('p', { role: 'alert' }, message), stuck && button('Send a copy', () => share(store), { class: 'side' }), button('Save', log, { class: 'main' })],
@@ -520,14 +561,16 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   const logTest = (id, value, date, run, more = {}) => store.addTest(id, value, { ...more, on: date, run });       // run: the session it belongs to, so the two are put right, and deleted, together
   const testsOf = e => store.tests().filter(t => t.run ? t.run === e.id : (t.on || t.day) === e.day && store.sessions().filter(x => x.day === e.day).length === 1);
   function log() {
-    const about = engine.state().meta, r = engine.result(), got = keep(false); if (!got) return;
+    const about = engine.state().meta, r = engine.result(), got = keep(false); let changed = []; if (!got) return;
     if (!got.saved) { stuck = true; message = store.status().problem === 'newer' ? 'Not saved. Your record is from a newer version of the app. Send yourself a copy, then close the app and open it again.' : store.status().problem === 'no-storage' ? 'This browser would not save it. Send yourself a copy.' : 'The phone would not save it. It is still here, so make some room and tap Save again, or send yourself a copy.'; return show(); }
     if (!got.already) {
       for (const [id, v] of Object.entries(form.tests)) if (v != null) logTest(id, v, about.date, r.runId);
       const timed = r.circuits.find(c => c.time != null && engineTest(about, c)); if (timed) logTest('grinder3', timed.time, about.date, r.runId);
       join.settle(about);
+      changed = act(form.felt, { join, store, segments: engine.state().segments, rows: form.rows, version: about.version, circuits: r.circuits }); const words = feltWords(form.felt, join.name);
+      if (words.length) keepNote(store, { at: now(), day: today(), words: words.join('\n'), after: `after ${about.name}${form.effort ? `, effort ${form.effort}` : ''}` });      // it goes with whatever he sends next
     }
-    engine.unload(); shell.session.end(); last = { entry: got.entry, next: join.nextTime(got.entry.coach?.date || got.entry.day) }; form = null; begun = false; atMost = 'full'; screen = 'saved'; show(); main.focus({ preventScroll: true });
+    engine.unload(); shell.session.end(); last = { entry: got.entry, changed, next: join.nextTime(got.entry.coach?.date || got.entry.day).filter(n => !changed.some(c => c.move === n.id)) }; form = null; begun = false; atMost = 'full'; screen = 'saved'; show(); main.focus({ preventScroll: true });
   }
   /* A copy of the whole record, kept off the phone. copied: { upTo: the newest session in it, on: the day }. */
   const notCopied = () => { const upTo = store.get('copied')?.upTo ?? 0; return store.sessions().filter(e => e.updated > upTo).length; };
@@ -553,7 +596,8 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
       top: [tag()],
       body: [title('Saved'), h('p', { id: 'saved' }, `${e.name}, ${clockText(e.seconds)}${e.effort ? `, effort ${e.effort}` : ''}.`), heartLine(e),
         !demo && copyBox(),
-        last.next.length > 0 && [h('h2', {}, 'Next time'), h('ul', { class: 'plainlist next' }, moved.map(n => h('li', {}, h('b', {}, n.name), ': ' + n.why)), same.length > 0 && h('li', {}, h('b', {}, 'Same weight again'), `: ${same.map(n => `${n.name} ${loadWords(n.load)}`).join(', ')}. The plan sets the reps.`))],
+        (last.next.length > 0 || last.changed.length > 0) && [h('h2', {}, 'Next time'), h('ul', { class: 'plainlist next' }, last.changed.map(n => h('li', {}, h('b', {}, n.name), ': ' + n.why)), moved.map(n => h('li', {}, h('b', {}, n.name), ': ' + n.why)), same.length > 0 && h('li', {}, h('b', {}, 'Same weight again'), `: ${same.map(n => `${n.name} ${loadWords(n.load)}`).join(', ')}. The plan sets the reps.`))],
+        e.felt && [h('h2', {}, 'What you said'), h('ul', { class: 'plainlist' }, feltWords(e.felt, join.name).map(t => h('li', {}, t))), h('p', { class: 'hint' }, 'It is kept with this workout. Tap Tell us how it went to send it.')],
         words.length > 0 && [h('h2', {}, 'What your mark says'), h('div', { class: 'says' }, words.map(t => h('p', {}, t)))]],
       foot: [button('Tell us how it went', () => go('tell'), { class: 'side' }), button('Done', () => go('home'), { class: 'main' })],
     });
@@ -592,7 +636,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
       const e = store.find(m.id), row = all[m.block], i = row.findIndex(x => x.id === m.id);
       if (e && edit?.id !== e.id) { const rows = e.sets?.length ? e.sets.map((x, index) => ({ index, name: join.name(x.move), ...x })) : null; edit = { id: e.id, effort: e.effort ?? null, rows, groups: rows ? groupsOf(rows) : [], tests: testsOf(e).filter(t => plan.tests.list.find(x => x.id === t.name && x.unit !== 'time')).map(t => ({ was: t, value: t.value })) }; }
       const wrong = e && h('details', { class: 'fix', open: fixOpen, onchange: keepSoon, ontoggle: x => { fixOpen = x.target.open; } }, h('summary', {}, 'Put something right'), effortSlider(edit.effort, null, n => { edit.effort = n; bell?.colour(m.id, n); }), edit.tests.map(x => { const t = plan.tests.list.find(q => q.id === x.was.name); return stepper(`${t.name}, ${t.unit}`, x.value, v => { x.value = v; }); }), setFields(edit.groups));
-      return page('bells one', { top: [button('Whole bell', () => { picked = null; show(); }, { class: 'quiet' }), tag()], body: [h('p', { class: 'when' }, dateText(m.date)), title(m.name, { class: m.name.length > 18 ? 'long' : null }), h('div', { class: 'says' }, markInWords(m).map(t => h('p', {}, t))), e && heartLine(e), e && score(e) && h('p', {}, score(e) + '.'), e && setText(e) && h('p', {}, setText(e) + '.'), wrong, e && h('p', {}, deleteButton(e, () => { picked = null; }))],
+      return page('bells one', { top: [button('Whole bell', () => { picked = null; show(); }, { class: 'quiet' }), tag()], body: [h('p', { class: 'when' }, dateText(m.date)), title(m.name, { class: m.name.length > 18 ? 'long' : null }), h('div', { class: 'says' }, markInWords(m).map(t => h('p', {}, t))), e && heartLine(e), e?.felt && h('p', {}, `You said: ${feltWords(e.felt, join.name).map((t, i) => i ? t.replace(/^./, c => c.toLowerCase()) : t).join(', ')}.`), e && score(e) && h('p', {}, score(e) + '.'), e && setText(e) && h('p', {}, setText(e) + '.'), wrong, e && h('p', {}, deleteButton(e, () => { picked = null; }))],
         foot: [button('Earlier', () => pick(row[i - 1].id), { class: 'side', disabled: i <= 0 }), button('Later', () => pick(row[i + 1].id), { class: 'side', disabled: i >= row.length - 1 })] });
     }
     const list = store.sessions().reverse(), old = demo ? null : readOriginal(storage), bl = plan.blocks[b], days = bl.weeks.length * 7, from = addDays(plan.start, (bl.weeks[0] - 1) * 7), f = blockSoFar(store.entries(), plan, [addDays(from, days - 1), date < from ? from : date].sort()[0]);
@@ -678,7 +722,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     if (ours) return;
     if (['segment', 'item', 'rewind'].includes(e.type)) hold = null;
     if (e.type === 'segment' || e.type === 'back') rested = null;
-    if (e.type === 'segment') onMat = e.segment?.block === STRETCH;
+    if (e.type === 'segment') onMat = e.segment?.block === STRETCH && !e.segment.change;
     if (e.type === 'cue' && e.scope === 'segment' && !e.segment.hold) after.push(() => voice.play('mark'));
     if (e.type === 'back' || e.type === 'rewind') { const had = form && store.find(form.runId); if (had?.open) store.remove(had.id); if (had) form = null; over = null; moment = null; if (e.type === 'back') { const m = engine.state().meta; if (m.repsDone) m.repsDone = m.repsDone.filter(i => i !== e.index); if (m.tapped) delete m.tapped[e.index]; } }      // not finished after all
     if (e.type === 'finish') ending = { late: e.late, ran: 0 };      // settled on 'change', which comes last, once it is known whether he was there
@@ -704,9 +748,9 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   let onMat = false;
   function stretchFor(s) {
     if (!onMat || engine.canRewind() || !['running', 'paused'].includes(s.status)) return; onMat = false;
-    const snap = engine.snapshot(); if (!snap || snap.segments[snap.run.i]?.block !== STRETCH || snap.segments[snap.run.i - 1]?.block === STRETCH) return;
+    const snap = engine.snapshot(); if (!snap || snap.segments[snap.run.i]?.block !== STRETCH || (x => x?.block === STRETCH && !x.change)(snap.segments[snap.run.i - 1])) return;
     const did = snap.run.rec.map((r, i) => { const x = snap.segments[i]; return x.items ? (r.rounds || r.item ? r.el / 1000 : 0) : r.why === 'skip' && r.el < 10000 ? 0 : x.reps && r.why === 'skip' ? x.seconds : r.el / 1000; });
-    const segments = finishWith(snap.segments, join.workOf, { did, from: snap.run.i }), same = x => JSON.stringify(x.map(y => [y.move, y.seconds, y.text])); if (same(segments) === same(snap.segments)) return;
+    const segments = finishWith(snap.segments, join.workOf, { did, from: snap.run.i, holdFor: join.holdFor }), same = x => JSON.stringify(x.map(y => [y.move, y.seconds, y.text])); if (same(segments) === same(snap.segments)) return;
     ours = true; engine.restore({ ...snap, segments }, { go: snap.status === 'running', maxAge: Infinity }); ours = false;
   }
   function frame() {
@@ -715,7 +759,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     if (screen === 'ready') { const left = readyAt - now(), v = viewOf(s, plan.moves); if (left <= 0) return launch(); if (begun && v) voice.follow({ id: 'ready', kind: 'prep', total: READY / 1000, leftMs: left, running: true, next: { kind: v.kind, move: v.move } }); }
     else if (begun && (s.status === 'running' || s.status === 'paused')) { voice.follow(viewOf(s, plan.moves)); for (const f of after.splice(0)) f(); holds(s); } else after.length = 0;
     if (screen === 'live' || screen === 'ready') { if (!over) paint(); }
-    else if (date !== today() && !['finish', 'saved', 'ended', 'pour'].includes(screen)) { atMost = 'full'; if (['home', 'checkin', 'session'].includes(screen)) go('home'); else date = today(); }      // midnight, with the page left open
+    else if (date !== today() && !['finish', 'saved', 'ended', 'pour'].includes(screen)) { atMost = 'full'; if (['home', 'checkin', 'session', 'week', 'day'].includes(screen)) go('home'); else date = today(); }      // midnight, with the page left open
   }
   function resized() {
     if (live) { live.shape = null; if (over) sizeWall(); else paint(); }

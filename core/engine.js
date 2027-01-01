@@ -216,10 +216,10 @@ export function createEngine({ now = () => Date.now(), random = Math.random, gua
       const hit = r.why === 'rounds' && s.rounds != null && r.rounds >= s.rounds;
       return { index, id: s.id, block: s.block, rounds: r.rounds, items: r.item, target: s.rounds, seconds: secs(r.el), time: hit ? secs(r.el) : null, capped: r.why === 'cap' };
     });
-    const full = run.rec.filter(r => ['time', 'cap', 'rounds', 'tap'].includes(r.why)).length, one = circuits.length === 1 ? circuits[0] : null;
+    const real = segs.filter(s => !s.change).length, full = run.rec.filter((r, i) => !segs[i].change && ['time', 'cap', 'rounds', 'tap'].includes(r.why)).length, one = circuits.length === 1 ? circuits[0] : null;
     return {
       ...meta, runId: run.id, done: status === 'finished', early: !!run.early, startedAt: run.startedAt, endedAt: end,
-      seconds: secs(run.active), pausedSeconds: secs(run.pausedMs), awaySeconds: secs(run.away), completed: segs.length ? full / segs.length : 0,
+      seconds: secs(run.active), pausedSeconds: secs(run.pausedMs), awaySeconds: secs(run.away), completed: real ? full / real : 0,
       rounds: one ? one.rounds : null, items: one ? one.items : null, time: one ? one.time : null, circuits,
       segments: run.rec.map((r, i) => ({ id: segs[i].id, move: segs[i].move, seconds: secs(r.el), why: r.why, from: since(r.from), to: since(r.to) })),
       pauses: (run.pauses || []).map(p => p.map(since)).filter(([a, b]) => b > a),
@@ -286,7 +286,8 @@ export function createEngine({ now = () => Date.now(), random = Math.random, gua
       const wasFinished = status === 'finished';
       const s = seg(), r = rec();
       if (!wasFinished && s.type === 'circuit' && (r.item || r.rounds)) { undo(r); push('back'); push('item', { item: r.item }); return true; }
-      let to = wasFinished || (s.type !== 'circuit' && r.el > 3000) ? run.i : run.i - 1;
+      let to = wasFinished || (s.type !== 'circuit' && r.el > 3000 && !s.change) ? run.i : run.i - 1;
+      if (!wasFinished) while (to > 0 && segs[to].change) to--;      // change: true is only time to get to the next step, so there is nothing in it to go back to
       if (to < 0) { if (s.type === 'circuit') return no('first'); to = 0; }      // its clock is running: never start that afresh
       const old = run.rec[to];
       let keep = wasFinished && old.why === 'finish' ? old : null;

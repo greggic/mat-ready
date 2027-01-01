@@ -681,7 +681,7 @@ export class Coach {
     this.warmGain = v.kind === 'warmup' ? 0.65 : 1;
 
     /* whose time is it: refreshed every call, so pausing or skipping never leaves an old one behind */
-    const soft = v.kind === 'cool', big = !soft && v.total >= 30, shape = this.shape(v, m);
+    const soft = v.kind === 'cool' || (v.kind === 'rest' && v.next?.kind === 'cool' && v.total <= 10), big = !soft && v.total >= 30, shape = this.shape(v, m);
     /* no halfway while a timed hold has its own sounds, or he would take it for the end of the hold */
     const mid = !soft && v.kind !== 'rest' && v.kind !== 'prep' && v.total >= 90 && v.total < Infinity && shape !== 'part' && !v.cues?.length && !this.held;
     this.line.hold('end', end - (soft ? 0.5 : QUIET), end + AFTER);

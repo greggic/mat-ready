@@ -59,9 +59,11 @@ function proven(e, s) {
   const n = Math.round(clamp(0, 1, e.completed || 0) * N);
   if (n === N) return segs;
   if (!e.early) return null;
-  const at = secondsOf(segs.slice(0, n)), next = n0(segs[n]?.seconds);
-  return e.seconds >= at - 5 && e.seconds <= at + next + 5 ? segs.slice(0, n) : null;
+  /* getting from one to the next is not in the plan's time */
+  const at = secondsOf(segs.slice(0, n)), next = n0(segs[n]?.seconds), spent = e.seconds - sum(moving(e).map(x => n0(x.to - x.from)));
+  return spent >= at - 5 && spent <= at + next + 5 ? segs.slice(0, n) : null;
 }
+const moving = (e, from, to) => list(e.times).slice(from, to).filter(x => x?.change);
 /* the plan's own copy of a circuit he did: how many moves are in a round, and how long the limit was */
 function circuitOf(c, e, s) {
   const has = l => list(l).filter(x => Array.isArray(x.items)), same = [...has(s?.segments), ...has(s?.short)].find(x => x.block === c.block);
@@ -76,7 +78,7 @@ function setStrokes(e, name) {
   for (const r of list(e.sets)) {
     if (!isObj(r) || !r.move) continue;
     // a new group: something came between, or the moves changed after going round at least once
-    const gap = last != null && Number.isFinite(r.index) && r.index - last > 1;
+    const gap = last != null && Number.isFinite(r.index) && r.index - last - moving(e, last + 1, r.index).length > 1;
     if (group < 0 || gap || (!seen.includes(r.move) && seen.length > new Set(seen).size)) { group++; seen = []; }
     seen.push(r.move); last = r.index ?? last;
     const did = n0(r.did); if (!did) continue;

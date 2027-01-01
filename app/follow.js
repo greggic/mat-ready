@@ -19,7 +19,7 @@ const COOLED = new Set(['rest', 'ready']);
 
 /** The colour behind everything. Work is hot and rest is cold, so which one it is can be seen from across the room. */
 export function groundOf(s) {
-  if (s.id === 'done') return heatColour(1); if (s.mode === 'paused') return ROOMS.forge.field; if (s.mode === 'rest') return ROOMS.rest.field; if (s.mode === 'cool') return ROOMS.ash.field;
+  if (s.id === 'done') return heatColour(1); if (s.mode === 'paused') return ROOMS.forge.field; if (s.mode === 'rest') return s.calm ? ROOMS.ash.field : ROOMS.rest.field; if (s.mode === 'cool') return ROOMS.ash.field;
   return heatColour(Math.round(s.heat * 24) / 24);      // in steps, or the figure would be given new clothes several times a second
 }
 
@@ -49,7 +49,7 @@ export function createFollow(el, { reduced = false, figure = () => null, inset =
   function write(n) { name.style.fontSize = n.px.toFixed(1) + 'px'; const k = n.lines.join('|'); if (name._t !== k) { name._t = k; name.replaceChildren(...n.lines.map(t => { const e = make('', null, 'span'); e.textContent = t; return e; })); } }
   function lay(s, s0) {
     const land = size.w > size.h, W = size.w - (edge.left || 0) - (edge.right || 0), H = size.h - (edge.top || 0) - (edge.bottom || 0), col = (land ? W * .52 : W) - 36, cold = COOLED.has(s.mode) && s.id !== 'done', ahead = cold && s.next, left = secondsIn(s.clock);
-    const count = cold && !open && s0.mode !== 'paused' && left != null && left <= COUNT, told = ahead ? s.next : s, done = s.id === 'done', tight = !!s.note && (land || H < 480);
+    const count = cold && !open && !s.change && s0.mode !== 'paused' && left != null && left <= COUNT, told = ahead ? s.next : s, done = s.id === 'done', tight = !!s.note && (land || H < 480);
     root.className = ['v', land ? 'land' : 'up', cold ? 'cold' : '', count ? 'count' : '', open ? 'open' : '', tight ? 'tight' : '', done ? 'done' : '', reduced ? 'calm' : '', s0.mode].join(' ');
     /* one line for all but the longest names: the room is his */
     const n = best(told.names, col, done ? H * .5 : 54, done ? 400 : land && tight ? 40 : 50); write(n);
@@ -58,10 +58,10 @@ export function createFollow(el, { reduced = false, figure = () => null, inset =
     /* resting, his own step's words still matter, such as what to fetch. They are the note */
     put(note, s.note || ''); see(note, !!s.note);
     if (s.mode === 'rest' && s.names[0]?.join(' ') !== 'REST') s = { ...s, clockTag: `${s.names[0].join(' ').toLowerCase().replace(/^./, c => c.toUpperCase())}` };
-    put(means, done ? '' : cold && s.mode === 'rest' ? (s.clockTag === 'Left' || s.clockTag === 'Seconds left' ? 'Rest' : s.clockTag) : s.clockTag);
+    put(means, done ? '' : cold && s.mode === 'rest' ? (s.clockTag === 'To go' || s.clockTag === 'Seconds to go' ? 'Rest' : s.clockTag) : s.clockTag);
     see(round, !!s.round && !cold); if (s.round) put(round, `${s.round.label} ${s.round.now}${s.round.of ? ` of ${s.round.of}` : ''}`); see(lead, !!s.lead); put(lead, s.lead || '');
     const strip = !cold && s.showNext && s.next; see(next, !!strip); if (strip) next.replaceChildren(...[s.next.tag && ['b', s.next.tag.replace(/:.*$/, '')], ['span', s.next.names[0].join(' ').toLowerCase().replace(/^./, c => c.toUpperCase())], s.next.amount.length && ['small', s.next.amount.map(a => a.t.toLowerCase().replace(/\b(\d+)kg/g, '$1kg')).join(', ')]].filter(Boolean).map(([t, x]) => { const e = document.createElement(t); e.textContent = x; return e; }));
-    see(time, !!s.clock && !done);
+    see(time, !!s.clock && !done); bar.classList.toggle('cut', s.split != null); if (s.split != null) bar.style.setProperty('--cut', `${((1 - s.split) * 100).toFixed(1)}%`);
     /* what the words above or below it have left */
     const spoken = head.offsetHeight, shape = (cold ? s.clock.replace(/^0:0?/, '') : s.clock) || '0', room = count ? [col, land ? H * .8 : Math.min(H * .62, H - spoken - 40), 700] : cold ? [col, Math.min(H * .32, H - spoken - (land ? 30 : 62 + H * .26)), 300] : [land ? col * .5 : W * .5, land ? Math.min(H * .34, H - spoken - 58) : H * (tight ? .13 : .17), 170];
     clock.style.fontSize = (open ? 40 : Math.max(40, Math.min(room[2], room[1] / .76, room[0] / width(shape) * 100))).toFixed(1) + 'px';
@@ -86,7 +86,7 @@ export function createFollow(el, { reduced = false, figure = () => null, inset =
       const s = given.mode === 'paused' && given.was ? { ...given.was, clock: given.clock, lastTen: false } : given, c = COOLED.has(s.mode) ? s.clock.replace(/^0:0?(?=\d)/, '') : s.clock;
       const g = groundOf(given); if (g !== ground) { ground = g; const ink = textOn(g); root.style.backgroundColor = g; root.style.color = ink; root.style.setProperty('--ground', g); root.style.setProperty('--ink', ink); root.style.setProperty('--dim', mixColour(g, ink, .22)); }
       still = given.mode === 'paused' && !open;
-      const left = secondsIn(s.clock), k = JSON.stringify([given.mode, s.id, s.key, s.names, s.amount, s.clockTag, s.round, s.showNext, s.next, s.note, s.lead, c.length, open, COOLED.has(s.mode) && left <= COUNT, size]);
+      const left = secondsIn(s.clock), k = JSON.stringify([given.mode, s.id, s.key, s.names, s.amount, s.clockTag, s.round, s.showNext, s.next, s.note, s.lead, s.split, c.length, open, COOLED.has(s.mode) && left <= COUNT, size]);
       if (k !== sig) { sig = k; lay(s, given); redraw = true; }
       see(beat, given.beat !== undefined && given.id !== 'done'); if (given.beat !== undefined) put(beats, given.beat == null ? '–' : String(given.beat));
       put(clock, c); fill.style.transform = `scaleX(${clamp(1 - (s.p || 0), 0, 1).toFixed(4)})`; person(s);

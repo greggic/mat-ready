@@ -16,7 +16,10 @@
     mode, lines, detail, load, side, clock, clockMeans, lastTen, heat, round { now, of, label }, next { lines, amount, detail, load, tag, move }, figure, breath, note
     names     every sensible way to break the move across lines: [['BULGARIAN SPLIT SQUAT'], ['BULGARIAN', 'SPLIT SQUAT'], ...]. The screen picks what reads biggest
     amount    the detail, side and load as separate big pieces, most important first: [{ role: 'reps', t: '8 REPS' }, { role: 'each', t: 'EACH SIDE' }, { role: 'load', t: '16KG' }]
-    clockTag  the words beside the clock, always there, so the number is never bare
+    clockTag  the words beside the clock, always there, so the number is never bare. They say what it counts: this side, both sides, or the rest as well. Never
+              'left', which could be a side
+    split     how far through the step he changes sides, 0 to 1, or null. The bar has a cut in it there
+    change    true while he gets from one exercise to the next (change.js)
     id        changes when the step, the side or the round does. The same id means the same screen with a newer clock
     key       which step this is. next.key is the key the next one will have, so two scenes can be told apart
     move      the move's id, or null when he is not doing one
@@ -88,6 +91,7 @@ export function readStep(x, { short = true } = {}) {
       else if (m = /^one (\d+)lb dumbbell$/i.exec(c)) r.load = `ONE ${m[1]}LB DUMBBELL`;
       else if (/^no weight$/i.test(c)) r.load = 'NO WEIGHT';
       else if (/^then rest$/i.test(c)) r.thenRest = true;
+      else if (/^both (arms|legs) at once$/i.test(c)) r.words = up(c);
       else if (m = /^(round |minute )?(\d+) of (\d+)$/i.exec(c)) r.round = { now: +m[2], of: +m[3], label: m[1] ? cap(m[1].trim().toLowerCase()) : 'Round' };
       else if (m = /^(left|right) (arm|leg|side)$/i.exec(c)) r.side = up(c);
       else if (m = /^(\d+) ?m$/i.exec(c)) r.reps = `${m[1]}M`;
@@ -119,6 +123,8 @@ const detailOf = a => a.filter(x => ['reps', 'each', 'words', 'breath'].includes
 
 /* ---------- the scene ---------- */
 
+const ONE = 'SIDE 1 OF 2', TWO = 'SIDE 2 OF 2', THIS1 = 'on this side, then swap', THIS2 = 'on this side, then done', start0 = g => ({ rest: 'rest', cool: 'cool', warm: 'warm' })[g.kind];
+
 const namer = extra => { const m = extra.plan?.moves || {}; return id => (typeof extra.name === 'function' ? extra.name(id) : null) || m[id]?.name || cap(String(id || '').replace(/-/g, ' ')); };
 
 /** Which side a step is for, when the plan gives each side a step of its own */
@@ -149,7 +155,7 @@ const keyOf = (i, c) => `${i}.${c ? c.rounds : 0}.${c ? c.item : 0}`;
 export function sceneFrom(s, extra = {}) {
   if (!s?.segment) return null;
   const nameOf = namer(extra), segs = s.segments || [s.segment], g = s.segment, c = s.circuit;
-  const base = { mode: 'work', id: '', key: '', move: s.move ?? null, names: [], lines: [], amount: [], detail: '', load: null, side: null, clock: '', clockMeans: 'left', clockTag: 'left', lastTen: false, heat: 0, p: 0, round: null, next: null, showNext: null, figure: null, breath: null, lead: null, note: '', was: null };
+  const base = { mode: 'work', id: '', key: '', move: s.move ?? null, names: [], lines: [], amount: [], detail: '', load: null, side: null, clock: '', clockMeans: 'left', clockTag: 'to go', split: null, change: false, lastTen: false, heat: 0, p: 0, round: null, next: null, showNext: null, figure: null, breath: null, lead: null, note: '', was: null };
   const put = o => { const out = { ...base, ...o }; out.clockTag = cap(out.clockTag); out.lines = out.lines.length ? out.lines : out.names[Math.min(out.names.length - 1, 2)] || []; out.detail = detailOf(out.amount); out.load = out.amount.find(a => a.role === 'load')?.t ?? null; out.side = out.amount.find(a => a.role === 'side')?.t ?? null; return out; };
 
   const figureOf = (id, side, from = 0, ahead = false) => { const d = id && id !== 'ready' ? extra.draw ? extra.draw(id) : { move: {} } : null; return d?.move ? { id, from, mirror: side === 'left', standIn: !!d.standIn, ahead } : null; };
@@ -165,9 +171,11 @@ export function sceneFrom(s, extra = {}) {
   const all = sum(mine.map(([x]) => x.seconds || 0)) || 1, q = clamp((sum(mine.filter(([, i]) => i < s.index).map(([x]) => x.seconds || 0)) + el) / all);
   const heat = warm ? .06 + .36 * q : cool ? .3 * (1 - q) : g.kind === 'rest' ? 1 - p : clamp(.6 + .24 * q + .12 * p, .6, .96);
 
-  const item = c ? c.items[c.item] : g, breathing = !extra.reduced && ((g.kind === 'rest' && (!item.move || item.move === 'walk')) || (cool && item.move === 'breathe')), r = readStep(item, { short: item.move !== 'ready' && !breathing }), names = item.move ? breakName(nameOf(item.move)) : breakName(g.kind === 'rest' ? 'Rest' : g.block || 'Go');
+  const item = c ? c.items[c.item] : g, breathing = !extra.reduced && !g.change && ((g.kind === 'rest' && (!item.move || item.move === 'walk')) || (cool && item.move === 'breathe')), r = readStep(item, { short: item.move !== 'ready' && !breathing }), names = item.move ? breakName(nameOf(item.move)) : breakName(g.kind === 'rest' ? 'Rest' : g.block || 'Go');
   const breath = breathing ? (el % BREATH < IN ? 'IN' : 'OUT') : null;
-  const nextSeg = nextOf(s.next, nameOf, s.next?.items ? `Next: ${s.next.block || 'rounds'}` : 'Next', keyOf(s.index + 1), c ? null : { move: item.move, words: r.words });
+  /* what comes next is the next exercise, not the few seconds to get to it */
+  const ni = segs[s.index + 1]?.change ? s.index + 2 : s.index + 1, after = segs[ni];
+  const nextSeg = nextOf(after, nameOf, after?.items ? `Next: ${after.block || 'rounds'}` : 'Next', keyOf(ni), c ? null : { move: item.move, words: r.words });
   if (item.move === 'ready') r.note = [r.note, kitFor(segs, s.index, nameOf)].filter(Boolean).join(' ');
 
   const side = sideOf(item), since = c ? c.itemElapsed : el, own = figureOf(item.move, side, since);
@@ -177,10 +185,10 @@ export function sceneFrom(s, extra = {}) {
 
   if (c) {
     const capped = c.target != null, soon = left != null && left <= 10, lastItem = c.item === c.items.length - 1, lastRound = capped && c.rounds + 1 >= c.target, over = lastItem && lastRound;
-    const one = c.target === 1, half = item.sides === 2 && item.seconds ? (c.itemElapsed < item.seconds ? 'FIRST SIDE' : c.itemElapsed < item.seconds * 2 ? 'OTHER SIDE' : null) : null;
+    const one = c.target === 1, half = item.sides === 2 && item.seconds ? (c.itemElapsed < item.seconds ? ONE : c.itemElapsed < item.seconds * 2 ? TWO : null) : null;
     out = put({
-      ...live, mode: 'circuit', id: `${s.index}.${c.rounds}.${c.item}.${half || ''}`, amount: half ? sided(half, live.amount) : live.amount, figure: half === 'OTHER SIDE' ? other : live.figure,
-      clock: soon ? String(left) : capped || left == null ? mmss(Math.floor(el)) : mmss(left), clockMeans: soon || !(capped || left == null) ? 'left' : 'so far', clockTag: soon ? 'seconds left' : capped || left == null ? 'so far' : 'left', lastTen: soon,
+      ...live, mode: 'circuit', id: `${s.index}.${c.rounds}.${c.item}.${half || ''}`, amount: half ? sided(half, live.amount) : live.amount, figure: half === TWO ? other : live.figure,
+      clock: soon ? String(left) : capped || left == null ? mmss(Math.floor(el)) : mmss(left), clockMeans: soon || !(capped || left == null) ? 'left' : 'so far', clockTag: soon ? 'seconds to go' : capped || left == null ? 'so far' : 'to go', lastTen: soon,
       round: one ? { now: c.item + 1, of: c.items.length, label: 'Move' } : { now: c.rounds + 1, of: c.target, label: 'Round' },
       next: over ? nextSeg && { ...nextSeg, tag: 'Then' } : nextOf(c.nextItem, nameOf, lastItem ? 'Next round' : 'Next', `${s.index}.${c.rounds + (lastItem ? 1 : 0)}.${lastItem ? 0 : c.item + 1}`), showNext: 'strip', lead: extra.lead?.words || null,
     });
@@ -188,18 +196,21 @@ export function sceneFrom(s, extra = {}) {
     /* Timed steps that have parts: holds, sides, a stretch that swaps halfway. The clock always counts the part he is in */
     let part = null, cues = g.cues || [];
     const swap = cues.length === 1 && /swap halfway|each side/i.test(g.text) ? cues[0] : null, pulse = /count your pulse for (\d+) sec/i.exec(g.text), end = /(?:^|\. )([a-z ]+?) for the last (\d+) sec/i.exec(g.text);
-    if (r.twice) { const [a, b] = r.twice, c1 = cues[0] ?? a, c2 = cues[1] ?? len - b; part = el < c1 ? { k: 'a', to: c1, words: `${a} SEC`, tag: 'left, then step down' } : el < c2 ? { k: 'b', to: c2, words: 'STEP DOWN', tag: 'left, then again' } : { k: 'c', to: Math.min(len, c2 + b), words: `${b} SEC AGAIN`, tag: 'left' }; }
+    if (r.twice) { const [a, b] = r.twice, c1 = cues[0] ?? a, c2 = cues[1] ?? len - b; part = el < c1 ? { k: 'a', to: c1, words: `${a} SEC`, tag: 'then step down' } : el < c2 ? { k: 'b', to: c2, words: 'STEP DOWN', tag: 'then hang again' } : { k: 'c', to: Math.min(len, c2 + b), words: `${b} SEC AGAIN`, tag: 'to go' }; }
     else if (r.upTo && cues.length && g.test) part = el < cues[0] ? { k: 'a', from: 0, tag: 'so far' } : { k: 'z', rest: true };
-    else if (swap != null) part = el < swap ? { k: 'a', to: swap, side: 'FIRST SIDE', tag: 'left, then swap' } : { k: 'b', to: len, side: 'OTHER SIDE', tag: 'left this side' };
+    else if (g.swap && cues.length) part = el < cues[0] ? { k: 'a', to: cues[0], side: ONE, tag: THIS1 } : el < cues[0] + g.swap ? { k: 'b', to: cues[0] + g.swap, swap: true, tag: 'to swap sides' } : { k: 'c', to: len, side: TWO, tag: THIS2 };
+    else if (swap != null) part = el < swap ? { k: 'a', to: swap, side: ONE, tag: THIS1 } : { k: 'b', to: len, side: TWO, tag: THIS2 };
     else if (r.hold && r.each && r.hold * 2 < len + 1) {
       const c1 = cues[0] ?? r.hold, c2 = cues[1] ?? c1 + r.hold;
-      part = el < c1 ? { k: 'a', to: c1, side: 'FIRST SIDE', tag: 'left, then swap' } : el < c2 - r.hold ? { k: 'b', to: c2 - r.hold, swap: true, tag: 'left to swap' } : el < c2 ? { k: 'c', to: c2, side: 'OTHER SIDE', tag: 'left this side' } : { k: 'z', rest: true };
-    } else if (r.hold && r.hold < len) part = el < r.hold ? { k: cues.length > 1 && el >= cues[0] ? 'b' : 'a', to: r.hold, tag: 'left to hold', side: cues.length > 1 && /swap hands/i.test(g.text) ? (el < cues[0] ? null : 'OTHER HANDS') : null } : { k: 'z', rest: true };
-    else if (pulse && left <= +pulse[1]) part = { k: 'p', to: len, count: true, tag: 'seconds left' };
+      part = el < c1 ? { k: 'a', to: c1, side: ONE, tag: THIS1 } : el < c2 - r.hold ? { k: 'b', to: c2 - r.hold, swap: true, tag: 'to swap sides' } : el < c2 ? { k: 'c', to: c2, side: TWO, tag: THIS2 } : { k: 'z', rest: true };
+    } else if (r.hold && r.hold < len) part = el < r.hold ? { k: cues.length > 1 && el >= cues[0] ? 'b' : 'a', to: r.hold, tag: 'to hold', side: cues.length > 1 && /swap hands/i.test(g.text) ? (el < cues[0] ? null : 'OTHER HANDS') : null } : { k: 'z', rest: true };
+    else if (pulse && left <= +pulse[1]) part = { k: 'p', to: len, count: true, tag: 'seconds to go' };
     if (part && !cues.length && r.hold && !g.hold && !r.thenRest && !r.each) part = null;
-    const resting = extra.rested || part?.rest;
+    const resting = extra.rested || part?.rest, split = part && !part.rest && cues.length && (part.side || part.swap) && part.side !== 'OTHER HANDS' ? cues[0] / len : null;
+    /* what the whole of the clock is for, when he is not in one part of it */
+    const withRest = r.thenRest && !start0(g), covers = r.side ? 'to go on this side' : r.each ? withRest ? 'for both sides and a rest' : 'for both sides' : withRest ? 'to go, rest included' : g.both ? 'to go, no swap' : 'to go';
 
-    const start = { rest: 'rest', cool: 'cool', warm: 'warm' }[g.kind] || (part ? 'hold' : 'work');
+    const start = start0(g) || (part ? 'hold' : 'work');
     const soon = left != null && !cool && left <= Math.min(10, len / 4) && (!part || resting || (part.to === len && !part.count));
     const holdLeft = part?.to != null ? Math.max(0, Math.ceil(part.to - el - 1e-6)) : null;
     const lookUp = end && left <= +end[2] ? [{ role: 'words', t: up(end[1].trim()) }] : null;
@@ -208,11 +219,12 @@ export function sceneFrom(s, extra = {}) {
     if (breath) amount = [{ role: 'breath', t: 'BREATHE ' + breath }, ...amount];
     if (r.thenRest && !resting && !soon && start === 'work') amount = [...amount, { role: 'then', t: 'THEN REST' }];
     out = put({
-      ...live, mode: start, id: `${s.index}.${part?.k || ''}${resting ? 'r' : ''}`, amount, figure: start === 'rest' ? coming() : part?.swap || part?.side === 'OTHER SIDE' ? other : live.figure,
+      ...live, mode: start, id: `${s.index}.${part?.k || ''}${resting ? 'r' : ''}`, amount, split, figure: start === 'rest' ? coming() : part?.swap || part?.side === TWO ? other : live.figure,
       clock: soon ? String(left) : part?.from != null || left == null ? mmss(Math.floor(el)) : mmss(holdLeft != null && !resting ? holdLeft : left), clockMeans: part?.from != null || left == null ? 'so far' : 'left',
-      clockTag: soon ? 'seconds left' : left == null ? 'so far' : part && !resting ? part.tag : r.thenRest && !resting && start === 'work' ? 'left, with rest' : 'left',
+      clockTag: left == null ? 'so far' : part && !resting ? part.tag : resting || start === 'rest' ? soon ? 'seconds to go' : 'to go' : soon && covers === 'to go' ? 'seconds to go' : covers,
       lastTen: soon, showNext: !nextSeg ? null : start === 'rest' ? 'big' : 'strip', next: nextSeg,
     });
+    if (g.change) out = put({ ...out, change: true, calm: after?.kind === 'cool', clockTag: 'to get into place', amount: [], lastTen: false });
     if (part?.swap) out = put({ ...out, names: [['SWAP SIDES'], ['SWAP', 'SIDES']], lines: ['SWAP', 'SIDES'], amount: live.amount.filter(a => a.role === 'load'), move: null, note: '' });
     if (part?.count) out = put({ ...out, names: [['COUNT YOUR PULSE'], ['COUNT', 'YOUR PULSE'], ['COUNT', 'YOUR', 'PULSE']], lines: ['COUNT', 'YOUR PULSE'], amount: [], note: '', move: null, clock: String(left), lastTen: false });
     if (resting) out = put({ ...out, mode: 'rest', names: [['REST']], lines: ['REST'], amount: extra.reduced ? [] : [{ role: 'breath', t: 'BREATHE ' + (el % BREATH < IN ? 'IN' : 'OUT') }], breath: extra.reduced ? null : el % BREATH < IN ? 'IN' : 'OUT', move: null, note: '', figure: coming(), showNext: nextSeg ? 'big' : null, heat: 1 - p });

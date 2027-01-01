@@ -184,7 +184,8 @@ export function createJoin({ plan, strength, engineMoves, store, coach = Coach }
       const planned = list[Math.max(...same.map(y => nearest(list, kgOf(loadOf(y)))))], saved = savedLoad(key), a = c ? null : advice(state, x.move, date, { mayGoUp });
       let load = saved ? list[nearest(list, kgOf(saved.load))] : planned, from = saved ? 'saved' : 'plan', why = null;
       if (a?.load && (a.back || a.change === 'down') && kgOf(a.load) < kgOf(load)) { load = a.load; from = 'coach'; why = a.why; }
-      const up = a?.change === 'up' && kgOf(a.load) > kgOf(load) ? { load: a.load, why: a.why } : null;
+      /* one size up at a time. Two would mean he has asked for something lighter since he last used it */
+      const up = a?.change === 'up' && kgOf(a.load) > kgOf(load) && !(saved && nearest(list, kgOf(a.load)) - nearest(list, kgOf(load)) > 1) ? { load: a.load, why: a.why } : null;
       setWeight(segs, key, load); out.push({ key, move: x.move, name: name(x.move), circuit: c, load, planned, from, why, up });
     }
     const ups = out.filter(w => w.up); ups.slice(1).forEach(w => { w.up = null; });      // one thing gets heavier at a time
@@ -210,7 +211,10 @@ export function createJoin({ plan, strength, engineMoves, store, coach = Coach }
       const log = store.sessions({ done: true }).filter(e => e.day === d.date), lift = d.status === 'planned' && d.session.kind === 'strength' ? left.shift() : null, s = sessionsOf(wk.week)[d.day];
       if (lift) where.push({ lift, day: d.name, own: s === lift });
       const title = log.length ? log.map(e => e.name || 'Session').join(', ') : d.status === 'class' ? 'Class' : lift ? lift.name : d.status === 'planned' ? d.session.name : d.status === 'missed' ? s.name : '';
-      return { date: d.date, name: d.name, isToday: d.isToday, status: d.status, title };
+      /* what there is, or was, to do that day. Nothing on a day off, even if the plan had something there before it was moved */
+      const did = log.length ? sessionsOf(wk.week).find(q => log.some(e => e.coach?.id === coachId(q))) : null;
+      const session = d.status === 'off' ? null : did || lift || (d.status === 'planned' && sessionsOf(wk.week).find(q => coachId(q) === d.session.id)) || (s?.type === 'off' ? null : s) || null;
+      return { date: d.date, name: d.name, isToday: d.isToday, status: d.status, title, session };
     });
     // The coach says a missed day is gone. The plan moves its lifting on to the next lifting day, so say what really happens.
     const moved = where.find(x => x.lift === first && !x.own), waits = left.map(x => x.name);
@@ -219,6 +223,20 @@ export function createJoin({ plan, strength, engineMoves, store, coach = Coach }
   }
 
   const convert = list => list.map((x, i) => ({ id: 'g' + (i + 1), block: 'Ten gentle minutes', kind: 'cool', seconds: x.t, move: x.m, text: x.d }));
+
+  function tune(segs, best) {
+    for (const seg of segs) {
+      if (seg.items) seg.items = seg.items.map(i => { const { swap, ...rest } = i; return swap && store.get(swap.when, false) ? { move: swap.move, text: swap.text, reps: swap.reps, kg: swap.kg } : rest; });
+      const machine = store.get('machine'); if (seg.alt && machine && seg.alt.includes(machine)) { seg.alt = [seg.move, ...seg.alt.filter(a => a !== machine)]; seg.move = machine; }
+      if (seg.rule === 'pullups' && seg.reps > Math.max(1, best - 1)) { const r = Math.max(1, best - 1); seg.text = seg.text.replace(/^\d+ reps?\b/, `${r} ${r === 1 ? 'rep' : 'reps'}`); seg.reps = r; }
+    }
+  }
+  const testsIn = segs => [...new Set(segs.map(x => x.test).filter(Boolean))].map(id => plan.tests.list.find(x => x.id === id)).filter(Boolean);
+  /** A session on a day still to come, done in full, with the weights as they stand on date. */
+  function preview(s, date) {
+    const state = coachState(date), segs = copy(s.segments); tune(segs, state.tests[state.tests.length - 1]?.max ?? state.profile.pullMax); const weights = weigh(segs, state, date, false);
+    return { date, session: s, version: 'full', segments: segs, weights, effort: s.effort, minutes: Math.round(secondsOf(segs) / 60), tests: testsIn(segs) };
+  }
 
   /** Everything the page needs for one day. segments is null when there is nothing to do at home. */
   function day(date, { atMost = 'full' } = {}) {
@@ -243,14 +261,10 @@ export function createJoin({ plan, strength, engineMoves, store, coach = Coach }
     if (version === 'min' && !gentle && s.short[0]?.kind === 'work' && s.type === 'strength') base.notes.push('There is no warm-up in this one, so make the first round light and slow.');
     // Swings only once he has been shown, the machine he has picked, and no pull-up set at his limit.
     const best = t.pull?.max ?? state.tests[state.tests.length - 1]?.max ?? state.profile.pullMax;
-    for (const seg of segs) {
-      if (seg.items) seg.items = seg.items.map(i => { const { swap, ...rest } = i; return swap && store.get(swap.when, false) ? { move: swap.move, text: swap.text, reps: swap.reps, kg: swap.kg } : rest; });
-      const machine = store.get('machine'); if (seg.alt && machine && seg.alt.includes(machine)) { seg.alt = [seg.move, ...seg.alt.filter(a => a !== machine)]; seg.move = machine; }
-      if (seg.rule === 'pullups' && seg.reps > Math.max(1, best - 1)) { const r = Math.max(1, best - 1); seg.text = seg.text.replace(/^\d+ reps?\b/, `${r} ${r === 1 ? 'rep' : 'reps'}`); seg.reps = r; }
-    }
+    tune(segs, best);
     const mayGoUp = t.mayGoUp && version === 'full', weights = weigh(segs, state, date, mayGoUp);
     const effort = version === 'full' || planEasy ? s.effort : Math.min(t.effort ?? s.effort, s.effort), minutes = Math.round(secondsOf(segs) / 60);
-    const tests = [...new Set(segs.map(x => x.test).filter(Boolean))].map(id => plan.tests.list.find(x => x.id === id)).filter(Boolean);
+    const tests = testsIn(segs);
     const id = coachId(s), entry = coach.entryFor({ ...t, session: { ...t.session, id, kind: t.session.kind, hard: t.session.hard }, minutes, pull: null, loads: [], back: t.back || weights.some(w => w.from === 'coach') });
     const about = { key: `w${s.week}d${s.day}`, name: s.name, date, version, planned: { minutes, effort }, weights: weights.map(({ key, move, load, from, planned: p }) => ({ key, move, load, from, planned: p })), base: entry };
     return { ...base, session: s, version, planEasy, why, segments: segs, weights, effort, minutes, tests, about, alt: segs.find(x => x.alt) ? [segs.find(x => x.alt).move, ...segs.find(x => x.alt).alt] : null };
@@ -303,5 +317,5 @@ export function createJoin({ plan, strength, engineMoves, store, coach = Coach }
     return store.addSession({ done: true, seconds: minutes * 60 }, { name: 'Class', effort, coach: entry });
   }
 
-  return { plan, problems, library, weeks, coachMoves, drawing, name, steps, weightKey, weighed, setWeight, saveWeight, savedLoad, coachState, unknown: date => coach.unknownMoves(coachState(date)), day, week, rows, logExtra, settle, nextTime, logTest, saveCheckin, clearHold, checkin, logClass, daysBetween };
+  return { plan, problems, library, weeks, coachMoves, drawing, name, steps, weightKey, weighed, setWeight, saveWeight, savedLoad, coachState, unknown: date => coach.unknownMoves(coachState(date)), day, preview, week, rows, logExtra, settle, nextTime, logTest, saveCheckin, clearHold, checkin, logClass, daysBetween };
 }

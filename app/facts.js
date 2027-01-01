@@ -71,7 +71,7 @@ export function timesOf(result, segments, rows = [], tapped = {}) {
   return (result?.segments || []).flatMap((r, i) => {
     const s = segments[i]; if (!s || r.from == null) return [];
     const to = Math.max(r.from, r.to ?? r.from), n = rows.findIndex(x => x.index === i), done = tapped[i] == null ? null : Math.round((tapped[i] - result.startedAt) / 1000);
-    return [{ block: s.block, kind: s.kind || s.type || 'work', move: s.move ?? null, from: r.from, to, ...(n < 0 ? {} : { set: n }), ...(done != null && done >= r.from && done <= to ? { done } : {}) }];
+    return [{ block: s.block, kind: s.kind || s.type || 'work', move: s.move ?? null, from: r.from, to, ...(s.change ? { change: true } : {}), ...(n < 0 ? {} : { set: n }), ...(done != null && done >= r.from && done <= to ? { done } : {}) }];
   });
 }
 

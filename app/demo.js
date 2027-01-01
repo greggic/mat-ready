@@ -1,7 +1,7 @@
 /* The app on a made-up record, held in memory and gone when the page closes. Nothing here can reach the real one: the store is given its own
    pretend storage and its own name. Every screen carries a 'Demo data' label.
 
-     ?demo=1  &day=w3d1  &screen=home|checkin|session|ready|live|rest|circuit|paused|cut|finish|saved|bells|settings|tell  &speed=20  &mute=1  &still=1
+     ?demo=1  &day=w3d1  &screen=home|checkin|session|ready|live|rest|circuit|paused|cut|finish|saved|bells|week|settings|tell  &speed=20  &mute=1  &still=1
      &less=1  as if the phone asked for less movement        &mark=1  (with bells) opens the newest mark
      &who=mack|vega|martillo|kev|nan|burpee  who shows the moves. Left out, whoever fits the day
      &from=2026-12-30  the day he began. Left out, it is the Monday the plan was written for
@@ -35,7 +35,7 @@ export async function startDemo(root, q) {
     if (name === 'live' || name === 'paused') run(s => s.segment.kind === 'work' && !s.circuit && s.index > 2 && s.segment.reps); else if (name === 'rest') run(s => s.segment.kind === 'rest'); else if (name === 'circuit') { run(c); let i = 4; while (i-- && e.state().circuit) { run(((t0) => () => T - t0 > 21000)(T)); e.next(); T += 400; } }
     else { run(() => false); if (name !== 'cut') { step(200); app.settle(); } if (name === 'saved') { const s = root.querySelector('input[name=effort]'); s.value = 7; s.dispatchEvent(new Event('input', { bubbles: true })); click('Save'); } return; }
     if (name === 'paused') e.pause(); app.frame(); step(1500); };
-  if (app.day().segments && ['ready', 'live', 'rest', 'circuit', 'paused', 'cut', 'finish', 'saved'].includes(want)) press(want); else if (['session', 'bells', 'settings', 'tell'].includes(want)) app.go(want);
+  if (app.day().segments && ['ready', 'live', 'rest', 'circuit', 'paused', 'cut', 'finish', 'saved'].includes(want)) press(want); else if (['session', 'week', 'bells', 'settings', 'tell'].includes(want)) app.go(want);
   if (want === 'bells' && q.get('mark') === '1') app.pick(app.store.sessions({ done: true }).pop()?.id);
   if (still && want !== 'cut') step(1400);
   if (still) window.addEventListener('resize', () => step(34));
