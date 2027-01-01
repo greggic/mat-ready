@@ -26,6 +26,7 @@ export function groundOf(s) {
 export function createFollow(el, { reduced = false, figure = () => null, inset = {}, onTips = null, after = null, hint = false, onTurn = null } = {}) {
   const root = make('v', el), head = make('v-head', root), tag = make('v-tag', head), name = make('v-name', head, 'h2'), amount = make('v-amt', head), note = make('v-note', head);
   const pic = make('v-pic', root), man = make('v-man', pic), near = make('v-near', pic), turn = make('v-turn', pic); turn.textContent = 'Drag to turn'; turn.hidden = !hint;
+  const beat = make('v-beat', pic); beat.hidden = true; make('', beat, 'i').textContent = '♥\uFE0E'; const beats = make('', beat, 'b');      // his heart rate, only in the iPhone app
   const bar = make('v-bar', root), fill = make('', bar, 'i'), foot = make('v-foot', root), time = make('v-time', foot), clock = make('v-clock', time), means = make('v-means', time), side = make('v-side', foot), round = make('v-round', side), lead = make('v-lead', side), next = make('v-next', side);
   const words = make('v-tips', root), flash = make('v-go', root), ruler = make('v-ruler', root, 'span'); bar.setAttribute('aria-hidden', 'true'); flash.setAttribute('aria-hidden', 'true'); ruler.setAttribute('aria-hidden', 'true');
   turnable(man, figure, { mirrored: () => man._m, onTurn: () => { if (!turn.hidden) { turn.hidden = true; onTurn?.(); } } }); man.onclick = () => onTips?.();
@@ -87,6 +88,7 @@ export function createFollow(el, { reduced = false, figure = () => null, inset =
       still = given.mode === 'paused' && !open;
       const left = secondsIn(s.clock), k = JSON.stringify([given.mode, s.id, s.key, s.names, s.amount, s.clockTag, s.round, s.showNext, s.next, s.note, s.lead, c.length, open, COOLED.has(s.mode) && left <= COUNT, size]);
       if (k !== sig) { sig = k; lay(s, given); redraw = true; }
+      see(beat, given.beat !== undefined && given.id !== 'done'); if (given.beat !== undefined) put(beats, given.beat == null ? '–' : String(given.beat));
       put(clock, c); fill.style.transform = `scaleX(${clamp(1 - (s.p || 0), 0, 1).toFixed(4)})`; person(s);
       /* each of the last seconds lands with a knock */
       if (s.lastTen && c !== lastClock && !reduced && given.mode !== 'paused') clock.animate?.([{ transform: 'scale(1.12)' }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' }); lastClock = c;

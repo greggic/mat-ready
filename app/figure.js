@@ -354,6 +354,8 @@ const ROUTE = new Set(['swing', 'tgu', 'half-get-up']);
 const FOV = 1 / Math.tan(.2), SH = 768, HOLD = 1.6, STEP = 1000 / 30, MAXPX = 525000; // 750 x 700: a 375 x 350 space at twice the pixels
 
 /** Where every joint is at a moment, for checks. move is an entry from either file. */
+/** What a model file's stage is given, for checks */
+export const forChecks = { solve, kitOf, ROUTE, solid };
 export const poseOf = (move, seconds, effort = .5) => solve(solid(move), seconds, effort, 0);
 /** The moments worth holding still: each key position once, in order. */
 export const keyTimes = m => { const T = frameTimes(m), out = []; let last = null; m.k.forEach((k, i) => { if (!last || k.some((v, j) => Math.abs(v - last[j]) > 3)) { out.push(T[i]); last = k } }); if (out.length > 1 && last.every((v, j) => Math.abs(v - m.k[0][j]) <= 3)) out.pop(); while (out.length > 8) for (let i = out.length - 1; i > 0; i -= 2) out.splice(i, 1); return out };
@@ -430,25 +432,38 @@ function createStage(canvas, first) {
     clear() { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT) } };
 }
 
+/* Someone who comes as a model file (`glb` in people.js) is drawn by glb-figure.js, which is read only if there is such a person */
+let models = null;
+const file = id => PEOPLE[id].glb, prepare = id => file(id) ? import('./glb-figure.js').then(m => (models = m).loadModel(file(id))) : sculpt(id);
+const isReady = id => file(id) ? !!models?.modelReady(file(id)) : !!(CACHE && BODIES[id]);
+const stageFor = (cv, id) => { if (!file(id)) return createStage(cv, id); const s = models.createGlbStage(cv, { solve, kitOf, ROUTE }); s.setWho(models.modelReady(file(id))); return s };
+
 /* ---------- the figure ---------- */
 export async function createFigure({ files = {}, reduced = false, flat = false, onWake = null, who = 'mack' } = {}) {
-  let person = PEOPLE[who] ? who : 'mack', glide = 0;
+  let person = PEOPLE[who] ? who : 'mack', glide = 0, drawnFrom = null, on = null;      // on: who the stage is really drawing
   const library = new Map([...(files.strength?.moves || []), ...(files.engineMoves?.moves || [])].map(m => [m.id, m]));
   for (const [id, make] of Object.entries(OWN)) if (!library.has(id)) { const m = make(library); if (m) library.set(id, m); }
   const find = id => { const key = SAME[id] || BORROW[id] || id; return library.get(library.has(id) ? id : key) || null };
   const canvas = () => { const c = document.createElement('canvas'); c.style.cssText = 'display:none;width:100%;height:100%'; c.setAttribute('role', 'img'); c.addEventListener('webglcontextlost', onLost); c.addEventListener('webglcontextrestored', onBack); return c };
-  const onLost = e => { e.preventDefault(); if (e.target === cv) { stage = null; lost = true; dirty = true } }, onBack = e => { if (e.target === cv && !dead) { lost = false; begin() } };
+  const onLost = e => { e.preventDefault(); if (e.target === cv) { stage?.destroy?.(); stage = null; lost = true; dirty = true } }, onBack = e => { if (e.target === cv && !dead) { lost = false; begin() } };
   let cv = null, svg = null, el = null, stage = null, lost = false, broken = flat, tries = 0, dead = false, ro = null;
   let move = null, id = null, colours = null, effort = .5, start = null, from = 0, last = -1e9, real = 0, late = 0, scale = 1, held = -1, times = [], dirty = false, W = 0, H = 0, shown = '', cost = 0, drawn = 0;
 
-  function begin() { if (!CACHE || !BODIES[person] || broken || dead || stage) return; try { cv ||= canvas(); if (el && cv.parentNode !== el) el.append(cv); stage = createStage(cv, person); if (!stage) broken = true; else if (move) { stage.setMove(solid(move)); stage.look(viewOf(move), colours) } } catch (e) { stage = null; if (!cv.getContext('webgl2')?.isContextLost()) { broken = true; console.warn('The figure is drawn flat:', e.message) } } dirty = true; onWake?.() }
+  /* sculpted people and model files are drawn in different ways, so going from one to the other takes a fresh canvas. Only one is ever kept: a phone has little room */
+  function retire() { const old = cv; stage?.destroy?.(); stage = null; cv = null; shown = ''; lost = false; if (!old) return; old.removeEventListener('webglcontextlost', onLost); old.removeEventListener('webglcontextrestored', onBack); old.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext(); old.remove() }
+  function begin() { if (broken || dead || stage || !isReady(person)) return; if (cv && drawnFrom !== !!file(person)) retire(); drawnFrom = !!file(person); try { cv ||= canvas(); if (el && cv.parentNode !== el) el.append(cv); stage = stageFor(cv, person); on = person; if (!stage) broken = true; else if (move) { stage.setMove(solid(move)); stage.look(viewOf(move), colours) } } catch (e) { stage = null; if (!cv.getContext('webgl2')?.isContextLost()) { broken = true; console.warn('The figure is drawn flat:', e.message) } } dirty = true; onWake?.() }
+  /* whoever was asked for last goes on the stage, still turned the way the last one was left */
+  function adopt() { const again = () => { if (move) colours = coloursFor(css(colours.back), person) };
+    if (!stage) { again(); return begin() }
+    if (drawnFrom !== !!file(person)) { const { spin } = stage; retire(); again(); begin(); if (stage) { Object.assign(stage.spin, spin); stage.turned() } return }
+    stage.setWho(file(person) ? models.modelReady(file(person)) : person); on = person; if (move) { again(); stage.look(viewOf(move), colours) } dirty = true; onWake?.() }
   function measure() { if (!el) return; W = el.clientWidth; H = el.clientHeight; dirty = true }
   function swap(kind) { if (shown === kind) return; shown = kind; if (cv) cv.style.display = kind === 'solid' ? 'block' : 'none'; if (svg) svg.style.display = kind === 'flat' ? 'block' : 'none' }
   function drawFlat(t) { if (!svg) { svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('viewBox', VIEW); svg.setAttribute('preserveAspectRatio', 'xMidYMax meet'); svg.setAttribute('role', 'img'); svg.style.cssText = 'display:none;width:100%;height:100%' } if (svg.parentNode !== el) el.append(svg);
     const C = colours; svg.style.color = C.ink; svg.style.setProperty('--halo', css(C.back)); svg.style.setProperty('--far', css(lerp(C.back, hex(C.ink), .45))); svg.style.setProperty('--belt', C.belt); svg.setAttribute('aria-label', label()); svg.innerHTML = drawMove(move, t); swap('flat') }
   const label = () => `${move.name}: how it goes`;
   function drawSolid(t, life) { const dpr = Math.min(globalThis.devicePixelRatio || 1, 2), k = Math.min(dpr, Math.sqrt(MAXPX / (W * H))) * scale, w = Math.max(2, Math.round(W * k)), h = Math.max(2, Math.round(H * k)); if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h } cv.setAttribute('aria-label', label()); stage.draw(solid(move), t, effort, life, w, h, H); swap('solid') }
-  function paint(t, life) { if (!move || !el || W < 2 || H < 2) return; const t0 = performance.now(); if (stage && stage.gl.isContextLost()) { stage = null; lost = true } if (stage) drawSolid(t, life); else drawFlat(t); const ms = performance.now() - t0; cost = cost ? mix(cost, ms, .1) : ms; drawn++; dirty = false }
+  function paint(t, life) { if (!move || !el || W < 2 || H < 2) return; const t0 = performance.now(); if (stage && stage.gl.isContextLost()) { stage.destroy?.(); stage = null; lost = true } if (stage) drawSolid(t, life); else drawFlat(t); const ms = performance.now() - t0; cost = cost ? mix(cost, ms, .1) : ms; drawn++; dirty = false }
 
   const api = {
     /** Settles once he has been sculpted. Until then, and if it can't be done, the flat drawing stands in. */
@@ -461,7 +476,7 @@ export async function createFigure({ files = {}, reduced = false, flat = false, 
     mount(target) { if (dead || !target) return api; el = target; if (cv) el.append(cv); if (svg) el.append(svg); ro?.disconnect(); if (globalThis.ResizeObserver) { ro = new ResizeObserver(measure); ro.observe(el) } measure(); return api },
     show(moveId, opt = {}) { const m = find(moveId); if (dead || !m) { api.hide(); return false } const changed = m !== move, going = !changed && moveId === id && !opt.again; id = moveId; move = m; colours = coloursFor(opt.back, person); if (changed) { glide = 0; if (stage) Object.assign(stage.spin, { yaw: 0, pit: 0, zoom: 1 }) } effort = clamp(opt.effort > 1 ? opt.effort / 10 : opt.effort ?? .5); last = -1e9; held = -1; times = reduced ? keyTimes(m) : []; if (!going) { start = null; from = opt.from || 0 }      // only the wall's colour changed: he carries on with the rep he is in
       /* a phone that took the context away while the app was in the background doesn't always hand it back: ask for a new one, a few times at most */
-      if (lost && tries < 3) { tries++; const old = cv; cv = null; old?.remove(); lost = false; shown = '' }
+      if (lost && !stage && tries < 3) { tries++; const old = cv; cv = null; old?.remove(); lost = false; shown = '' }
       if (!stage) begin(); else { if (changed) stage.setMove(solid(m)); stage.look(viewOf(m), colours) } measure(); return true },
     hide() { move = null; id = null; shown = 'none'; if (cv) cv.style.display = 'none'; if (svg) { svg.style.display = 'none'; svg.innerHTML = '' } },
     /** Call on every animation frame while he is on screen. Draws at most 30 times a second. True if it wants another call. */
@@ -489,12 +504,21 @@ export async function createFigure({ files = {}, reduced = false, flat = false, 
     face(way) { if (!stage || !move) return false; const [yaw] = viewOf(move), at = { front: PI / 2 - .12, side: 0, back: -PI / 2 + .12 }[way]; glide = 0; Object.assign(stage.spin, { yaw: at === undefined ? 0 : at - yaw, pit: 0, zoom: 1 }); stage.turned(); dirty = true; onWake?.(); return true },
     spin: () => stage ? { ...stage.spin } : null,
     /** Someone else shows the moves. Carved the first time, about a second on a phone. Whoever was there stays until then. */
-    async who(next) { if (!PEOPLE[next] || next === person || broken) return person; person = next; await sculpt(next); if (dead || person !== next) return person; if (!stage) begin(); else { stage.setWho(next); if (move) { colours = coloursFor(css(colours.back), person); stage.look(viewOf(move), colours) } dirty = true; onWake?.() } return person },
+    async who(next) { if (!PEOPLE[next] || next === person || broken) return person; person = next;
+      try { await prepare(next) } catch (e) { console.warn(`${PEOPLE[next].name} can't show the moves:`, e.message); if (person !== next) return person;
+        const back = person = on && isReady(on) ? on : 'mack'; await prepare(back).catch(() => 0); if (!dead && person === back) adopt(); return person }
+      if (!dead && person === next) adopt(); return person },
     get person() { return person },
-    stats: () => ({ kind: shown, move: id, cpuMs: cost, width: cv?.width || 0, height: cv?.height || 0, scale, drawn, sculptMs: (CACHE?.ms || 0) + (BODIES[person]?.ms || 0), slices: (CACHE?.slices || 0) + (BODIES[person]?.slices || 0), triangles: CACHE && BODIES[person] ? (BODIES[person].n + CACHE.hand.n * 2) / 3 : 0 }),
+    stats: () => ({ kind: shown, move: id, cpuMs: cost, width: cv?.width || 0, height: cv?.height || 0, scale, drawn, ...(file(person) ? { sculptMs: models?.modelReady(file(person))?.ms || 0, slices: 0, triangles: models?.modelReady(file(person))?.triangles || 0 } : { sculptMs: (CACHE?.ms || 0) + (BODIES[person]?.ms || 0), slices: (CACHE?.slices || 0) + (BODIES[person]?.slices || 0), triangles: CACHE && BODIES[person] ? (BODIES[person].n + CACHE.hand.n * 2) / 3 : 0 }) }),
     get canvas() { return cv },
-    destroy() { if (dead) return; api.hide(); dead = true; ro?.disconnect(); if (cv) { cv.removeEventListener('webglcontextlost', onLost); cv.removeEventListener('webglcontextrestored', onBack); cv.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext(); cv.remove() } svg?.remove(); stage = null; cv = svg = el = null }
+    /** The stage itself, for checks */
+    get stage() { return stage },
+    /** Who the stage is really drawing, for checks */
+    get on() { return stage ? on : null },
+    destroy() { if (dead) return; api.hide(); dead = true; ro?.disconnect(); retire(); svg?.remove(); svg = el = null }
   };
-  api.ready = broken ? Promise.resolve(api) : sculpt(person).then(() => { begin(); return api }, () => { broken = true; return api });
+  const first = id => prepare(id).then(() => { begin(); return api }, e => { if (person !== id) return api;      // someone else has been asked for since, and who() is seeing to it
+    if (!file(id)) { broken = true; return api } console.warn(`${PEOPLE[id].name} can't show the moves:`, e.message); person = 'mack'; return first('mack') });
+  api.ready = broken ? Promise.resolve(api) : first(person);
   return api;
 }

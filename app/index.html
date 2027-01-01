@@ -27,7 +27,9 @@ try {
   if (q.get('demo') === '1') window.__app = await (await import('./demo.js')).startDemo(root, q);
   else {
     const [{ startApp, loadFiles }, { createShell }] = await Promise.all([import('./app.js'), import('../core/shell/shell.js')]);
-    const app = await startApp({ root, files: await loadFiles(), shell: createShell({ worker: './sw.js' }), mute: q.get('mute') === '1' });
+    const phone = window.webkit?.messageHandlers?.matready ? await (await import('./phone.js')).openPhone() : null;      // inside its own iPhone app
+    const { shell, pulse, share, copies, nav } = phone || { shell: createShell({ worker: './sw.js' }) };
+    const app = await startApp({ root, files: await loadFiles(), shell, pulse, share, copies, nav, mute: q.get('mute') === '1' }); phone?.follow(app.store);
     navigator.storage?.persist?.().catch(() => {});      // asks the phone not to clear his record to make room
     if (app.join.problems.length) console.warn('The plan has faults', app.join.problems);
   }

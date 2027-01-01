@@ -21,6 +21,7 @@ import { finishWith, reaches, onlyStretch, BLOCK as STRETCH } from './stretch.js
 import { createBell, effortColour } from './bell.js';
 import { marksFor, markInWords, COLOUR_WORDS } from './marks.js';
 import { createFollow } from './follow.js';
+import { fuller, inWords as heartWords } from './pulse.js';
 import { sceneFrom, readStep } from './scene.js';
 import { createFigure } from './figure.js';
 import { PEOPLE, whoFor, picture } from './people.js';
@@ -77,7 +78,7 @@ export async function loadFiles(base = import.meta.url) {
 
 const REAL = { bell: createBell, wall: createFollow, figure: createFigure };
 
-export async function startApp({ root, files, shell, now = () => Date.now(), storage, win = window, voice: givenVoice, look = REAL, still = false, mute = false, demo = false, reduced, began, share = shareExport } = {}) {
+export async function startApp({ root, files, shell, now = () => Date.now(), storage, win = window, voice: givenVoice, look = REAL, still = false, mute = false, demo = false, reduced, began, share = shareExport, pulse = null, copies = null, nav } = {}) {
   const store = createStore({ storage, now, ...(demo ? { key: 'matready-demo' } : {}) }), engine = createEngine({ now }), join = joinFrom({ files, store, now, began }), plan = join.plan;
   /* When each move of a circuit was finished. Kept inside the session's own notes, so it is saved with the run and is still there after a reload.
      Asked for before attach(), or the copy kept on every change would be one move behind. */
@@ -142,6 +143,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   }
   function show() {
     /* counted: so the first GO follows the first count */
+    pulse?.need(['session', 'pour', 'ready', 'live', 'settings'].includes(screen)); heartIn = null;
     closeMove(); counted = screen === 'live' && main.dataset.screen === 'ready' ? live?.scene ?? null : null; if (wall) { wall.destroy(); wall = null; } live = null; if (screen !== 'finish') over = null;
     const forge = ROOM[screen] === 'forge'; document.body.dataset.room = forge ? 'forge' : 'day'; theme(forge ? ROOMS.forge.field : ROOMS.day.field);
     const was = main.dataset.screen, scrolled = was === screen ? main.querySelector('.body')?.scrollTop || 0 : 0; main.dataset.screen = screen; if (was !== screen) { changedAt = now(); edit = null; fixOpen = false; }
@@ -192,6 +194,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     if (shell.state.update === 'ready') out.push(h('section', { class: 'box' }, h('p', {}, 'There is a new version of the app.'), h('div', { class: 'row' }, button('Use it', () => shell.updates.apply()))));
     const help = shell.install.help();
     if (help.needed && !help.snoozed && shell.state.device?.ios) out.push(h('details', { class: 'box' }, h('summary', {}, 'Put it on your Home Screen'), installHelp(help), h('div', { class: 'row' }, button('Not now', () => { shell.install.later(); show(); }))));
+    if (shell.state.app && !demo && !store.sessions().length) out.push(h('section', { class: 'box' }, h('p', {}, message || 'Trained with the web version already? Open it, go to Your bells, tap Save a copy, then bring that file in here.'), h('label', { class: 'file' }, 'Bring your record in', h('input', { type: 'file', accept: 'application/json,.json', onchange: async e => { await bringIn(e.target.files[0]); if (!store.sessions().length) return; const words = message; go('bells'); message = words; show(); } }))));
     if (d.state.hold) out.push(h('div', { class: 'row' }, button('I have been checked and told I can train', () => { join.clearHold(); show(); })));
     return out;
   }
@@ -250,6 +253,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
         h('section', {}, h('h2', {}, 'What you need'), h('ul', { class: 'kit' }, kitFor(d.segments, plan.moves).map(k => h('li', {}, k))))),
         h('p', { class: 'folkline' }, `${PEOPLE[whoNow()].name} is showing you the moves today. `, button('Change', openPeople, { class: 'quiet', 'aria-label': 'Change who shows you the moves' })),
         !isPlain(d) && h('p', { id: 'why' }, d.why), d.notes.map(n => h('p', {}, n)),
+        heartBox(),
         d.weights.length > 0 && [h('h2', {}, 'Your weights'), h('ul', { class: 'weights' }, d.weights.map(weightLine))],
         d.alt && [h('h2', {}, 'Machine'), h('div', { class: 'opts n3 alone' }, d.alt.slice().sort().map(a => h('label', {}, h('input', { type: 'radio', name: 'machine', value: a, checked: a === d.alt[0], onchange: () => { store.set('machine', a); show(); } }), h('span', {}, join.name(a)))))],
         d.tests.length > 0 && [h('h2', {}, 'Tests today'), h('ul', { class: 'plainlist' }, d.tests.map(t => h('li', {}, h('b', {}, t.name), '. ' + t.how)))],
@@ -265,6 +269,25 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
       h('div', { class: 'pair' }, button('Lighter', () => to(all[i - 1]), { 'aria-label': `Lighter ${w.name}`, disabled: i <= 0 }), button('Heavier', () => to(all[i + 1]), { 'aria-label': `Heavier ${w.name}`, disabled: i >= all.length - 1 })),
       w.from !== 'plan' && kgOf(w.load) !== kgOf(w.planned) && h('p', {}, `The plan has ${loadWords(w.planned)}.`), w.why && h('p', {}, w.why), w.up && h('p', { class: 'up' }, `${w.up.why} `, button(`Use ${loadWords(w.up.load)}`, () => to(w.up.load))));
   }
+  /* ---------- his heart rate. Only the iPhone app can hear it, so on the web none of this is ever on the page ---------- */
+  const heartLine = e => heartWords(e?.heart) && h('p', { class: 'heart' }, `Heart rate: ${heartWords(e.heart).toLowerCase()}.`);
+  const HOW = 'In the Google Health app: Connections, Fitbit, Share heart rate, Get started.';
+  let heartIn = null, heartSaid = '';
+  function heartBox(all = false) { if (!pulse) return null; heartIn = h('section', { class: 'heartbox' }); heartIn._all = all; heartSaid = ''; fillHeart(); return heartIn; }
+  function fillHeart() {
+    const e = heartIn; if (!e || !pulse) return; const { state, name, found, wanted } = pulse, n = pulse.latest(), k = JSON.stringify([state, name, found, wanted, n != null]);
+    if (k !== heartSaid) {
+      heartSaid = k; const words = { refused: 'Mat ready may not use Bluetooth. On the phone: Settings, Apps, Mat ready, then switch Bluetooth on.', off: 'Bluetooth is off. Switch it on in Control Centre.', none: 'This phone cannot do this.', lost: `Lost ${name || 'it'}. Looking again.`, on: `Connected to ${name || 'your Fitbit'}. Waiting for the first beat.` };
+      e.replaceChildren(...[h('h2', {}, 'Heart rate'),
+        !wanted ? h('p', {}, 'See it live from your Fitbit as you train, and keep it with every workout.')
+          : n != null ? h('p', { class: 'now' }, h('b', {}, n), ` from ${name || 'your Fitbit'}`)
+          : state === 'choose' ? h('p', {}, found.length > 1 ? 'Which one is yours?' : 'Is this one yours?')
+          : h('p', {}, words[state] || `Looking for ${name || 'your Fitbit'}. ${HOW}`), wanted && state === 'lost' && n == null && h('p', {}, HOW),
+        (!wanted || e._all || state === 'choose') && h('div', { class: 'row' }, !wanted ? button('Use my Fitbit', () => pulse.turnOn()) : state === 'choose' ? found.map(f => button(f.name, () => pulse.use(f.id))) : [name && button('Use another one', () => pulse.use(null)), button('Stop using it', () => pulse.turnOff())])].flat().filter(Boolean));
+    }
+    const b = e.querySelector('.now b'); if (b && n != null) put(b, String(n));
+  }
+  const offPulse = pulse?.on(() => { fillHeart(); if (live && !over) paint(); }), offCopies = copies?.on(() => { if (['saved', 'bells'].includes(screen) && !picked) show(); });
   const safety = () => h('ul', { class: 'plainlist' }, plan.safety.map(s => h('li', {}, s)));
 
   /* ---------- who shows him the moves ---------- */
@@ -392,7 +415,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
       if (all.length) l.weight.replaceChildren(h('span', {}, `${from > s.index ? 'Next, ' + join.name(set.move).toLowerCase() : join.name(set.move)}: `, h('b', {}, loadWords(all[i] || set))), h('div', { class: 'pair' }, button('Lighter', () => reweigh(key, set, all[i - 1], from), { disabled: i <= 0 }), button('Heavier', () => reweigh(key, set, all[i + 1], from), { disabled: i >= all.length - 1 })));
     }
     const shape = [l.toast.hidden, l.more.hidden, l.weight.hidden, l.note.textContent.length > 30, l.rewind.hidden, l.all.hidden, l.ask.hidden, win.innerWidth, win.innerHeight].join(); if (shape !== l.shape || (look?.wall && !wall)) { l.shape = shape; sizeWall(); }
-    l.scene = sceneNow(s); const words = tipsFor ? 'Close tips' : 'Form tips', none = !l.scene.figure || s.status === 'finished'; for (const b of [l.tips, l.tips2]) { put(b, words); b.setAttribute('aria-expanded', String(!!tipsFor)); b.hidden = none; } if (paused) l.tips.hidden = true;
+    l.scene = sceneNow(s); if (pulse?.wanted && l.scene) l.scene.beat = pulse.latest(); const words = tipsFor ? 'Close tips' : 'Form tips', none = !l.scene.figure || s.status === 'finished'; for (const b of [l.tips, l.tips2]) { put(b, words); b.setAttribute('aria-expanded', String(!!tipsFor)); b.hidden = none; } if (paused) l.tips.hidden = true;
     if (!wall) return; if (tipsFor && noteNow() !== tipsNote) fillTips(true); wall.show(l.scene); const q = wall.colours(); l.top.style.color = q.ink; l.sound.style.color = q.inkRight; l.end.style.setProperty('--on', q.ink); l.end.style.setProperty('--off', q.bar); l.left.style.right = q.split ? `${win.innerWidth - q.split + 14}px` : ''; l.left.classList.toggle('split', !!q.split); theme(q.bar); poke();
   }
   /* A new weight from here on. The engine has no call for changing a session under way, so it is handed back to it changed. */
@@ -431,7 +454,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
       if (had?.sets?.length === form.rows.length) form.rows.forEach((x, i) => { x.did = had.sets[i].did; x.load = had.sets[i].load; });      // back after a reload: what he had already put right
       form.groups = groupsOf(form.rows);
     }
-    const extra = { ...join.logExtra(s.meta, r, form.rows, { effort: form.effort }), laps: lapsToSave(s.meta.laps, r), times: timesOf(r, s.segments, form.rows, s.meta.tapped), tapped: undefined, ranOn: undefined, left: undefined, ups: undefined, repsDone: undefined, ...(open ? { open: true, testing: form.tests } : {}) };
+    const extra = { ...join.logExtra(s.meta, r, form.rows, { effort: form.effort }), laps: lapsToSave(s.meta.laps, r), times: timesOf(r, s.segments, form.rows, s.meta.tapped), tapped: undefined, ...(pulse ? { heart: fuller(pulse.between(r.startedAt, r.endedAt), had?.heart) } : {}), ranOn: undefined, left: undefined, ups: undefined, repsDone: undefined, ...(open ? { open: true, testing: form.tests } : {}) };
     const entry = store.addSession(r, extra); return { entry, saved: store.retry() };
   }
   /* The screen says DONE, its heat gathers into the bell, and his mark is cut. A tap goes straight to the form. */
@@ -482,7 +505,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     const sets = setFields(form.groups);
     const el = page('finish', {
       top: [tag()],
-      body: [title(s.meta.name || 'Session', { class: (s.meta.name || '').length > 18 ? 'long' : null }), h('p', { id: 'took' }, `${r.early ? 'Finished early. ' : ''}${clockText(r.seconds)} of training${r.pausedSeconds > 5 && r.pausedSeconds < 3600 ? `, ${clockText(r.pausedSeconds)} paused` : ''}. It is in your record.`),
+      body: [title(s.meta.name || 'Session', { class: (s.meta.name || '').length > 18 ? 'long' : null }), h('p', { id: 'took' }, `${r.early ? 'Finished early. ' : ''}${clockText(r.seconds)} of training${r.pausedSeconds > 5 && r.pausedSeconds < 3600 ? `, ${clockText(r.pausedSeconds)} paused` : ''}. It is in your record.`), heartLine(store.find(r.runId)),
         r.awaySeconds > 60 && h('div', { class: 'box' }, h('p', {}, `The clock ran on for ${awayText(r.awaySeconds)} while the phone was away.`), s.canRewind && h('div', { class: 'row' }, button('Go back to where I was', rewind))),
         effortSlider(form.effort, s.meta.planned?.effort, n => { form.effort = n; if (m) bell?.colour(m.id, n); }),
         mine.length > 0 && h('section', { class: 'tests' }, h('h2', {}, mine.length > 1 ? 'Your tests' : 'Your test'), mine.map(t => { const was = store.tests(t.id).pop(); return h('div', {}, stepper(`${t.name}, ${t.unit}`, form.tests[t.id], v => { form.tests[t.id] = v; }, { step: 1 }), was && h('p', {}, `Last time: ${was.value}.`)); })),
@@ -513,6 +536,12 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     store.set('copied', { upTo, on: dayKey(now()) }); if (['saved', 'bells'].includes(screen)) show();
   }
   function copyBox() {
+    if (copies) {
+      const c = copies.is, at = c.at && new Date(c.at);
+      return h('section', { class: 'copy' }, h('h2', {}, 'Your copies'), c.stuck && h('p', { role: 'alert' }, 'This phone could not save your record as a file. It may be full. It is being tried again.'),
+        h('p', { role: 'status' }, !c.folder ? 'Your record is also kept as a file on this phone: Files, On My iPhone, Mat ready. Pick a folder in iCloud Drive and a copy goes there by itself after every workout, so a lost phone loses nothing.' : c.failed ? `The last copy to “${c.folder}” did not go through. It will be tried again. If this stays, pick the folder again.` : `A copy goes to “${c.folder}” by itself after every workout.${at ? ` Last one: ${dateText(dayKey(at))}, ${at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.` : ''}`),
+        h('div', { class: 'row' }, button(c.folder ? 'Change the folder' : 'Pick a folder', () => copies.pick()), button('Send a copy', () => share(store))));
+    }
     const n = notCopied(), was = store.get('copied');
     return h('section', { class: 'copy' }, h('h2', {}, 'Keep a copy'),
       h('p', { role: 'status' }, n ? `${n === 1 ? 'One workout is' : `${n} workouts are`} only on this phone.${was ? ` Last copy: ${dateText(was.on)}.` : ''}` : was ? `Every workout is in your last copy, ${dateText(was.on)}.` : 'Nothing to copy yet.'),
@@ -522,7 +551,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     const e = last.entry, m = markFor(e.id), words = m ? markInWords(m) : [], same = last.next.filter(n => n.change === 'same' && n.load), moved = last.next.filter(n => !same.includes(n));
     return page('saved', {
       top: [tag()],
-      body: [title('Saved'), h('p', { id: 'saved' }, `${e.name}, ${clockText(e.seconds)}${e.effort ? `, effort ${e.effort}` : ''}.`),
+      body: [title('Saved'), h('p', { id: 'saved' }, `${e.name}, ${clockText(e.seconds)}${e.effort ? `, effort ${e.effort}` : ''}.`), heartLine(e),
         !demo && copyBox(),
         last.next.length > 0 && [h('h2', {}, 'Next time'), h('ul', { class: 'plainlist next' }, moved.map(n => h('li', {}, h('b', {}, n.name), ': ' + n.why)), same.length > 0 && h('li', {}, h('b', {}, 'Same weight again'), `: ${same.map(n => `${n.name} ${loadWords(n.load)}`).join(', ')}. The plan sets the reps.`))],
         words.length > 0 && [h('h2', {}, 'What your mark says'), h('div', { class: 'says' }, words.map(t => h('p', {}, t)))]],
@@ -563,7 +592,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
       const e = store.find(m.id), row = all[m.block], i = row.findIndex(x => x.id === m.id);
       if (e && edit?.id !== e.id) { const rows = e.sets?.length ? e.sets.map((x, index) => ({ index, name: join.name(x.move), ...x })) : null; edit = { id: e.id, effort: e.effort ?? null, rows, groups: rows ? groupsOf(rows) : [], tests: testsOf(e).filter(t => plan.tests.list.find(x => x.id === t.name && x.unit !== 'time')).map(t => ({ was: t, value: t.value })) }; }
       const wrong = e && h('details', { class: 'fix', open: fixOpen, onchange: keepSoon, ontoggle: x => { fixOpen = x.target.open; } }, h('summary', {}, 'Put something right'), effortSlider(edit.effort, null, n => { edit.effort = n; bell?.colour(m.id, n); }), edit.tests.map(x => { const t = plan.tests.list.find(q => q.id === x.was.name); return stepper(`${t.name}, ${t.unit}`, x.value, v => { x.value = v; }); }), setFields(edit.groups));
-      return page('bells one', { top: [button('Whole bell', () => { picked = null; show(); }, { class: 'quiet' }), tag()], body: [h('p', { class: 'when' }, dateText(m.date)), title(m.name, { class: m.name.length > 18 ? 'long' : null }), h('div', { class: 'says' }, markInWords(m).map(t => h('p', {}, t))), e && score(e) && h('p', {}, score(e) + '.'), e && setText(e) && h('p', {}, setText(e) + '.'), wrong, e && h('p', {}, deleteButton(e, () => { picked = null; }))],
+      return page('bells one', { top: [button('Whole bell', () => { picked = null; show(); }, { class: 'quiet' }), tag()], body: [h('p', { class: 'when' }, dateText(m.date)), title(m.name, { class: m.name.length > 18 ? 'long' : null }), h('div', { class: 'says' }, markInWords(m).map(t => h('p', {}, t))), e && heartLine(e), e && score(e) && h('p', {}, score(e) + '.'), e && setText(e) && h('p', {}, setText(e) + '.'), wrong, e && h('p', {}, deleteButton(e, () => { picked = null; }))],
         foot: [button('Earlier', () => pick(row[i - 1].id), { class: 'side', disabled: i <= 0 }), button('Later', () => pick(row[i + 1].id), { class: 'side', disabled: i >= row.length - 1 })] });
     }
     const list = store.sessions().reverse(), old = demo ? null : readOriginal(storage), bl = plan.blocks[b], days = bl.weeks.length * 7, from = addDays(plan.start, (bl.weeks[0] - 1) * 7), f = blockSoFar(store.entries(), plan, [addDays(from, days - 1), date < from ? from : date].sort()[0]);
@@ -612,7 +641,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     const notes = notesKept(store), v = shell.state.version, e = store.sessions({ done: true }).filter(x => x.day === today()).pop();
     const box = h('textarea', { id: 'tell', 'aria-label': 'What you think of it', placeholder: 'What was good? What was not? What is missing?', oninput: () => { draft = box.value; } }); box.value = draft;
     const add = () => { if (!draft.trim()) return false; keepNote(store, { at: now(), day: today(), words: draft.trim(), after: e ? `after ${e.name}${e.effort ? `, effort ${e.effort}` : ''}` : '' }); draft = ''; return true; };
-    const go2 = async () => { add(); const l = notesKept(store).filter(n => !n.sent); if (!l.length) { told = 'Write something first.'; return show(); } const how = await send(store, l, v); told = { shared: 'Sent.', copied: 'Copied. Now paste it into a message.', stopped: 'Not sent. It is kept here until you send it.', failed: 'It could not be sent or copied. It is kept here.' }[how]; if (screen === 'tell') show(); };
+    const go2 = async () => { add(); const l = notesKept(store).filter(n => !n.sent); if (!l.length) { told = 'Write something first.'; return show(); } const how = await send(store, l, v, nav); told = { shared: 'Sent.', copied: 'Copied. Now paste it into a message.', stopped: 'Not sent. It is kept here until you send it.', failed: 'It could not be sent or copied. It is kept here.' }[how]; if (screen === 'tell') show(); };
     const words = told; told = '';
     return page('tell', { bellSpace: false, top: [backTo(), tag()],
       body: [title('Tell us'), h('p', {}, 'Say it how you like. Send opens your phone’s Share list, so you choose who gets it. Nothing goes anywhere by itself.'), box, words && h('p', { role: 'status' }, h('b', {}, words)),
@@ -631,6 +660,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
         h('div', { class: 'row' }, button('Hear the count', () => { openSound(); Promise.resolve(voice.sounds?.unlock?.()).then(() => { ['clack', 'clack', 'clacklast', 'bell'].forEach((n, i) => voice.play(n, { wait: i + .05 })); }); }, { disabled: voice.level === 'silent' })),
         h('h2', {}, 'Your music'), choose('kind', store.get('soundKind', 'over'), [['over', 'Beep over my music', 'Your music keeps playing. No beeps if the phone is on silent'], ['silent', 'Beep even on silent', 'You always hear it, but your music stops']], x => { store.set('soundKind', x); soundKind(); }),
         !navigator.audioSession && h('p', {}, 'This browser does not offer the choice, so it decides for itself.'),
+        heartBox(true),
         h('h2', {}, 'Class days'), h('p', {}, 'On these days the class is your session.'), h('div', { class: 'opts n7' }, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n, i) => h('label', {}, h('input', { type: 'checkbox', name: 'class', value: i, checked: c.days.includes(i), onchange: e => { store.set('classes', { from: c.from || date, days: e.target.checked ? [...c.days, i] : c.days.filter(x => x !== i) }); show(); } }), h('span', {}, n)))),
         h('h2', {}, 'Swings'), box('Someone has shown me how to swing a kettlebell', store.get('swingShown', false), x => store.set('swingShown', x)), h('p', {}, plan.safety[2]),
         h('h2', {}, 'Keep yourself safe'), safety(),
@@ -638,7 +668,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
         h('h2', {}, 'Tell us what you think'), h('p', {}, 'What is good, what is not, what is missing.'), h('div', { class: 'row' }, button('Write it down', () => go('tell'))),
         help.needed && [h('h2', {}, 'Put it on your Home Screen'), installHelp(help)],
         h('h2', {}, 'The muscle pictures'), h('p', {}, 'Made for this app from the 3D models of Z-Anatomy and BodyParts3D, © The Database Center for Life Science. We coloured the muscles and left the rest see-through. You may share and change the pictures under the same licence, CC BY-SA 4.0: creativecommons.org/licenses/by-sa/4.0'),
-        h('h2', {}, 'This app'), h('p', {}, `${{ ready: 'Works with no signal.', starting: 'Getting ready to work with no signal.', failed: 'Not saved for no signal yet. It keeps trying.', unsupported: 'This browser cannot save it for no signal.', off: 'Working copy: always needs the computer it runs on.' }[v.offline] || ''}${v.version ? ` Version ${v.version}.` : ''}`), h('div', { class: 'row' }, button('Look for a new version', async e => { const b = e.target; await shell.updates.check?.(); if (screen === 'settings') put(b, shell.state.update === 'ready' ? 'There is one. Use it from home' : 'You have the newest'); }))],
+        h('h2', {}, 'This app'), h('p', {}, `${{ ready: 'Works with no signal.', starting: 'Getting ready to work with no signal.', failed: 'Not saved for no signal yet. It keeps trying.', unsupported: 'This browser cannot save it for no signal.', off: 'Working copy: always needs the computer it runs on.' }[v.offline] || ''}${v.version ? ` Version ${v.version}.` : ''}`), !v.app && h('div', { class: 'row' }, button('Look for a new version', async e => { const b = e.target; await shell.updates.check?.(); if (screen === 'settings') put(b, shell.state.update === 'ready' ? 'There is one. Use it from home' : 'You have the newest'); }))],
     });
   }
   const installHelp = help => [help.warn && h('p', {}, help.warn), h('ol', { class: 'steps' }, help.steps.map(s => h('li', {}, s))), help.can && h('div', { class: 'row' }, button('Add it', () => shell.install.prompt()))];
@@ -706,6 +736,6 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   warnSaving(); go('home'); if (back.ok && screen === 'live') { message = 'You were part way through this. Tap Carry on when you are ready.'; paint(); }
 
   return { store, engine, session, voice, shell, join, plan, frame, draw, go, start, pick, openMove, settle, getFigure, marks, markFor, bell, screen: () => screen, scene: () => live?.scene ?? null, wall: () => wall, over: () => over, day: () => join.day(date, { atMost }),
-    stop() { gone = true; clearTimeout(later); win.clearInterval(timer); if (raf) win.cancelAnimationFrame(raf); raf = 0; offShell(); seeDark.disconnect(); for (const k of ['pointerdown', 'click']) document.removeEventListener(k, wakeSound); page0.removeEventListener('visibilitychange', seen); win.removeEventListener?.('resize', resized); session.detach(); wall?.destroy(); wall = null; bell?.destroy(); figure?.destroy(); voice.destroy?.(); root.replaceChildren(); } };
+    stop() { gone = true; clearTimeout(later); win.clearInterval(timer); if (raf) win.cancelAnimationFrame(raf); raf = 0; offShell(); offPulse?.(); offCopies?.(); seeDark.disconnect(); for (const k of ['pointerdown', 'click']) document.removeEventListener(k, wakeSound); page0.removeEventListener('visibilitychange', seen); win.removeEventListener?.('resize', resized); session.detach(); wall?.destroy(); wall = null; bell?.destroy(); figure?.destroy(); voice.destroy?.(); root.replaceChildren(); } };
 }
 export { COLOUR_WORDS };
