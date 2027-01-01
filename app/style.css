@@ -62,7 +62,7 @@ button:active{transform:translateY(1px)}button:disabled{opacity:.45}
 .week [aria-current]{color:var(--ink);font-weight:900}.week [aria-current]:not(.done) i{box-shadow:inset 0 0 0 4px var(--ink)}
 .home .when{width:fit-content;margin-left:-8px;padding:1px 8px;background:var(--field);color:var(--ink)}      /* the bell's shadow falls just here, so the date brings its own ground */
 .dayline{font-size:15px}.dayline:empty{display:none}.why{display:none}
-.class{display:grid;gap:8px;margin:12px 0}
+form.class{display:grid;gap:8px;margin:12px 0}
 
 /* ---------- choices ---------- */
 .pick{margin:0 0 18px}.pick legend{padding:0 0 6px;font-weight:800;font-size:18px}
@@ -209,3 +209,9 @@ textarea{display:block;width:100%;margin:14px 0;min-height:150px;padding:12px;bo
 .days{margin-top:12px}.days li{border-top:2px solid var(--line)}.days button{display:grid;grid-template-columns:52px 1fr auto;gap:12px;align-items:center;width:100%;min-height:68px;padding:9px 0;background:none;text-align:left;font-weight:500;border-radius:0}.days .on,.days .do,.days .much{display:flex;flex-direction:column;line-height:1.25}.days .on{font-size:14px;color:var(--soft)}.days .on b{font-size:19px;color:var(--ink)}.days .do b{font-size:19px;line-height:1.15}.days .do span{font-size:15px;color:var(--soft)}.days .much{align-items:flex-end;gap:3px;font-size:15px;font-weight:700;white-space:nowrap}.days em{font-style:normal;padding:1px 7px;background:var(--ink);color:var(--field);font-size:14px}.days .off .do b,.days .missed .do b{color:var(--soft)}
 .felt li{padding:10px 0 12px;border-top:1px solid var(--line)}.felt ul{margin-top:10px}.felt li>b{font-size:17px}.ways4{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-top:6px}.ways4 button{min-height:46px;padding:4px 2px;font-size:15px;line-height:1.1}.ways4 [aria-pressed=true]{background:var(--hot);color:var(--on-hot);font-weight:800}
 @media (max-width:350px){.word{display:none}.ways4 button{font-size:13px}.week i{font-size:10.5px}.days button{grid-template-columns:46px 1fr auto;gap:8px}}
+
+/* ---------- moving days, and his own numbers ---------- */
+.arrange{margin:2px 0 14px}.swap{margin-top:12px}.swap ul{display:grid;gap:6px;margin-top:8px}.swap li button{display:flex;gap:12px;align-items:center;justify-content:flex-start;width:100%;text-align:left;min-height:52px;padding:8px 12px}.swap li b{flex:0 0 96px}.swap li span{font-weight:600}
+.setbox li{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;padding:10px 0;border-top:2px solid var(--line)}.setbox li .name,.setbox li p{grid-column:1/-1}.setbox .name{font-weight:800;font-size:17px;line-height:1.2}.setbox li p{color:var(--soft);font-size:15px}.setbox .up button{margin-top:6px}
+.dial{display:grid;grid-template-columns:48px 1fr 48px;align-items:center;background:var(--btn)}.dial b{text-align:center;font-size:16px;line-height:1.1}.dial button{min-height:50px;padding:0;font-size:24px}
+.away{display:grid;grid-template-columns:1fr auto;gap:8px;margin-top:10px}.away input{min-width:0;min-height:52px;border:0;border-radius:2px;background:var(--field);box-shadow:inset 0 0 0 2px var(--line);padding:0 12px;font-size:16px}

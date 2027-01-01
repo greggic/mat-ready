@@ -4,6 +4,7 @@
 
    What it does by itself
      a weight that was too heavy goes down one size next time. Too light and it goes up one, if it was a full session
+     a move with no weight loses a rep or two when it was too hard, and gains them when it was too easy
      a stretch that was too long is held for less next time, and one that was too short for more
      everything else is kept with the session, and goes in what he sends from 'Tell us what you think' */
 import { HOLDS, HOLD, BLOCK } from './stretch.js';
@@ -32,7 +33,7 @@ export const okay = f => f == null || (typeof f === 'object' && !Array.isArray(f
 export const inWords = (felt, name) => Object.entries(felt || {}).map(([k, l]) => `${k === 'all' ? 'The whole workout' : name(moveOf(k)) + (isStretch(k) && ['squat', 'swan', 'twist', 'child'].includes(moveOf(k)) ? ' stretch' : '')}: ${l.map(x => SAID[x]).join(' and ')}`);
 
 /** Puts it to work, once, when he saves. Gives back what changes: [{ move, name, why }] */
-export function act(felt, { join, store, segments, rows, version, circuits = [] }) {
+export function act(felt, { join, store, segments, rows, version, circuits = [], knobs = [], week }) {
   const out = [], holds = { ...store.get('holds', {}) }; let held = false;
   for (const [k, l] of Object.entries(felt || {})) {
     const move = moveOf(k); if (k === 'all') continue;
@@ -50,6 +51,8 @@ export function act(felt, { join, store, segments, rows, version, circuits = [] 
       const gone = now && (by < 0 ? kgOf(now) <= kgOf(to) : kgOf(now) >= kgOf(to)); if (!gone) join.saveWeight(key, to);      // already moved that far during the workout
       out.push({ move, name: join.name(move) + (clock ? ', against the clock' : ''), why: `${loadWords(gone ? now : to)} next time, as ${loadWords(load)} was ${by < 0 ? 'too hard' : 'too easy'}.` });
     }
+    /* No weight to change, so the reps do it: one where there are few, two where there are more */
+    if (!used.size && join.setNumber) for (const q of knobs) if (q.kind === 'reps' && q.move === move) { const to = Math.max(1, q.now + by * (q.now < 6 ? 1 : 2)); if (to === q.now) continue; join.setNumber(q.key, to, q.plan, week); out.push({ move, name: join.name(move) + (/^reps:circuit:/.test(q.key) ? ', against the clock' : ''), why: `${to} ${to === 1 ? 'rep' : 'reps'} next time, as ${q.now} ${q.now === 1 ? 'was' : 'were'} ${by < 0 ? 'too hard' : 'too easy'}.` }); }
   }
   if (held) store.set('holds', holds); return out.map(x => ({ ...x, why: cap(x.why) }));
 }

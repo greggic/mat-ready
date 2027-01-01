@@ -197,6 +197,7 @@ export function newState(o = {}) {
     log: (Array.isArray(o.log) ? o.log : []).map(cleanEntry).filter(Boolean).reduce(putEntry, []),
     tests: (Array.isArray(o.tests) ? o.tests : []).filter(t => t && isDate(t.date) && num(t.max, 0, 60) !== null).map(t => ({ date: t.date, max: Math.floor(num(t.max, 0, 60)) })).sort((a, b) => (a.date < b.date ? -1 : 1)),
     hold: isDate(o.hold) ? o.hold : null,
+    fixed: o.fixed === true, // he has set this week's days himself, so nothing in it is moved for him
   };
 }
 
@@ -270,7 +271,7 @@ export const arrangeWeek = (state, date) => { const w = arrange(state, need(date
 /** The coach itself said rest that day, so a session not done then was not missed. */
 function toldToRest(state, d) {
   const c = state.checkins[d], past = before(state, d);
-  return ['ill', 'warning'].includes(c?.flag) || (!!state.hold && state.hold <= d) || readiness(c).poor.length === 3 || run(d, q => past.some(e => e.date === q && trained(e))) >= 6;
+  return ['ill', 'warning'].includes(c?.flag) || (!!state.hold && state.hold <= d) || readiness(c).poor.length === 3 || !state.fixed && run(d, q => past.some(e => e.date === q && trained(e))) >= 6;
 }
 
 function arrange(state, date, memo) {
@@ -290,6 +291,8 @@ function arrange(state, date, memo) {
   for (const e of loose) { const d = days.find(x => x.plan?.id === e.id && !ticked.has(x.day) && x.date >= state.start); if (d) ticked.add(d.day); }
   // A session already done on another day this week is not asked for twice.
   for (const d of days) if (d.status === 'planned' && ticked.has(d.day)) { d.status = 'off'; d.session = null; }
+
+  if (state.fixed) return { monday: mon, days: days.map(({ logged, plan, ...d }) => ({ ...d, isToday: d.date === date, did: logged.map(e => e.id) })), changes, dropped, why: '' };
 
   const hardOn = d => (d.logged.length ? d.logged.some(e => e.hard) : ['planned', 'class'].includes(d.status) && !!d.session?.hard);
   const strengthOn = d => (d.logged.length ? d.logged.some(e => e.kind === 'strength') : d.status === 'planned' && d.session?.kind === 'strength');
@@ -370,11 +373,11 @@ const RULE_LIST = [
   { id: 'not-started', limit: 'rest', from: ['judgement'], what: 'Before the start date there is nothing to do.',
     hit: x => x.date < x.state.start, say: x => `The plan starts on ${dayName(weekday(x.state.start))}, so there is nothing to do yet.` },
   { id: 'class', limit: 'rest', from: ['judgement'], what: 'A class is the session, so nothing is added at home. Every other rule still decides whether to go, go light or leave it.',
-    hit: x => x.session?.kind === 'class', say: () => 'Class is today\'s session, so there is nothing to add at home.' },
+    hit: x => x.session?.kind === 'class', say: () => 'BJJ is today\'s session, so there is nothing to add at home.' },
   { id: 'day-off', limit: 'rest', from: ['meeusen2013'], what: 'A planned day off stays off, however good he feels.',
     hit: x => !x.session, say: () => 'Today is a day off, which is when the work turns into strength.' },
   { id: 'six-days', limit: 'rest', from: ['meeusen2013'], what: 'At least one full day off in every seven.',
-    hit: x => x.streak >= 6, cls: () => 'You have trained six days running', say: () => 'You have trained six days running, so today is off.' },
+    hit: x => x.streak >= 6 && !x.state.fixed, cls: () => 'You have trained six days running', say: () => 'You have trained six days running, so today is off.' },
   { id: 'all-poor', limit: 'rest', from: ['saw2016', 'judgement'], what: 'Sleep, body and energy all poor: rest.',
     hit: x => x.r.poor.length === 3, cls: () => 'Sleep, body and energy are all low', say: () => 'Sleep, body and energy are all low, so rest today and pick it up tomorrow.' },
   { id: 'two-poor', limit: 'min', from: ['saw2016', 'judgement'], what: 'Two of the three poor: ten gentle minutes.',
@@ -549,7 +552,7 @@ export function today(state, date, { atMost = 'full' } = {}) {
   const coach = isClass && VERSIONS[asked].rank >= 2 ? 'rest' : asked;
   const version = VERSIONS[atMost] ? least(coach, atMost) : coach;
   const first = classToday === 'go' ? hits.find(t => t.id === 'class') : hits.find(t => t.id !== 'class' && t.limit === (classToday === 'light' ? 'eased' : version));
-  const reason = classToday && first?.q.cls ? `${first.q.cls(x)}, so ${classToday === 'light' ? 'go to class but keep it light' : version === 'min' ? 'leave class today and do ten gentle minutes instead' : 'leave class today and rest'}.` : first?.q.say(x);
+  const reason = classToday && first?.q.cls ? `${first.q.cls(x)}, so ${classToday === 'light' ? 'go to BJJ but keep it light' : version === 'min' ? 'leave BJJ today and do ten gentle minutes instead' : 'leave BJJ today and rest'}.` : first?.q.say(x);
   const why = version !== coach ? 'You chose the easier version, and it still counts.' : first ? reason
     : !r.complete ? 'Here is the session as planned, with no increases until you check in.' : slot.movedFrom ? `${session.name} has moved here from ${slot.movedFrom}, so do the full session.`
     : session.hard ? 'You are rested and ready, so do the full session.' : 'An easy day on the plan, so do all of it and keep it easy.';

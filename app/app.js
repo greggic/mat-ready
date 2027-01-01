@@ -29,6 +29,8 @@ import { PEOPLE, whoFor, picture } from './people.js';
 import { worked, inWords } from './muscles.js';
 import { anatomy } from './anatomy.js';
 import { turnable } from './turn.js';
+import { createAway } from './away.js';
+import { inChat } from './summary.js';
 import { kept as notesKept, keep as keepNote, drop, send } from './tell.js';
 import { heatColour, textOn, ROOMS } from './heat.js';
 import { lead, lastLike, noteLaps, lapsToSave, timesOf, leastWorked, records, blockSoFar } from './facts.js';
@@ -62,9 +64,9 @@ const isObj = x => !!x && typeof x === 'object' && !Array.isArray(x), num = x =>
 const lapItem = x => isObj(x) && load(x.load);
 export function readable(e) {
   if (!isObj(e) || e.gone) return isObj(e);
+  if (e.type === 'session' && !all(e.mine, m => isObj(m) && num(m.now) && num(m.plan) && text(m.move) && text(m.block))) return false;
   if (e.type === 'session') return text(e.name) && text(e.version) && num(e.effort) && feltOkay(e.felt) && (e.coach == null || isObj(e.coach)) && (e.planned == null || isObj(e.planned)) && all(e.sets, s => isObj(s) && typeof s.move === 'string' && num(s.did) && num(s.target) && text(s.side) && load(s.load))
     && all(e.circuits, c => isObj(c) && ['rounds', 'items', 'time', 'seconds', 'index', 'target'].every(k => num(c[k])) && text(c.block)) && all(e.laps, l => isObj(l) && Array.isArray(l.items) && l.items.every(lapItem) && Array.isArray(l.splits) && l.splits.every(num) && all(l.before, b => isObj(b) && Array.isArray(b.items) && b.items.every(lapItem)));
-  if (e.type === 'setting' && e.name === 'classes') return isObj(e.value) && text(e.value.from) && Array.isArray(e.value.days) && e.value.days.every(d => Number.isInteger(d) && d >= 0 && d < 7);
   if (e.type === 'setting' && /^checkin:/.test(e.name)) return e.value == null || isObj(e.value);
   return true;
 }
@@ -79,7 +81,7 @@ export async function loadFiles(base = import.meta.url) {
 
 const REAL = { bell: createBell, wall: createFollow, figure: createFigure };
 
-export async function startApp({ root, files, shell, now = () => Date.now(), storage, win = window, voice: givenVoice, look = REAL, still = false, mute = false, demo = false, reduced, began, share = shareExport, pulse = null, copies = null, nav } = {}) {
+export async function startApp({ root, files, shell, now = () => Date.now(), storage, win = window, voice: givenVoice, look = REAL, still = false, mute = false, demo = false, reduced, began, share = shareExport, pulse = null, copies = null, nav, away: givenAway } = {}) {
   const store = createStore({ storage, now, ...(demo ? { key: 'matready-demo' } : {}) }), engine = createEngine({ now }), join = joinFrom({ files, store, now, began }), plan = join.plan;
   /* When each move of a circuit was finished. Kept inside the session's own notes, so it is saved with the run and is still there after a reload.
      Asked for before attach(), or the copy kept on every change would be one move behind. */
@@ -89,7 +91,8 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   const calm = matchMedia('(prefers-reduced-motion: reduce)'), less = () => reduced ?? calm.matches, today = () => dayKey(now());
   let screen = 'home', date = today(), atMost = 'full', skipped = null, begun = false, form = null, last = null, live = null, wall = null, after = [], ours = false;
   let expired = null, confirmId = null, message = '', rested = null, readyAt = 0, moment = null, over = null, figure = null, showing = null, picked = null, onBell = null, likeKey = null, like = null, stage = null;
-  let ending = null, tell = '', leaving = null, changedAt = 0, edit = null, fixOpen = false, deleted = [], stuck = false;
+  const sender = givenAway || (demo || win !== window ? null : createAway({ store, now })), send2 = () => { sender?.soon(); };      // never from the demo or the checks
+  let extra = null, ending = null, tell = '', leaving = null, changedAt = 0, edit = null, fixOpen = false, deleted = [], stuck = false;
 
   /* ---------- the page, once ---------- */
   let canvas = h('canvas', { class: 'bell', role: 'img', 'aria-label': 'A kettlebell with a mark cut in it for every session you have done' });
@@ -138,9 +141,10 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   main.addEventListener('click', e => { if (e.detail && ['finish', 'saved'].includes(screen) && now() - changedAt < 500 && e.target.closest('.foot')) { e.stopPropagation(); e.preventDefault(); } }, true);
   const ROOM = { finish: 'forge', ended: 'forge', pour: 'day' };
   function go(to) {
+    if (to !== 'session') extra = null;
     const status = engine.state().status;
     if (to === 'today' || to === 'home') { to = status === 'running' || status === 'paused' ? 'live' : status === 'finished' ? 'finish' : status === 'ended' ? 'ended' : 'home'; if (to === 'home') { date = today(); if (!join.checkin(date) && skipped !== date && join.day(date).session) to = 'checkin'; } }
-    screen = to; message = ''; stuck = false; deleted = []; confirmId = null; picked = null; onBell = null; show(); main.focus({ preventScroll: true }); win.scrollTo?.(0, 0);
+    if (to === 'home') send2(); screen = to; message = ''; stuck = false; deleted = []; confirmId = null; picked = null; onBell = null; show(); main.focus({ preventScroll: true }); win.scrollTo?.(0, 0);
   }
   function show() {
     /* counted: so the first GO follows the first count */
@@ -204,9 +208,9 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   const effortWords = (n, type) => !n ? '' : type === 'strength' && n >= 6 && n <= 8 ? `Effort ${n} of 10: stop with ${10 - n} good reps left.` : `Effort ${n} of 10, ${HARD[n]}.`;
   const isPlain = d => d.version === 'full' && !/still to do|easier week/i.test(d.why);      // an ordinary day: the coach has nothing particular to say
   function home() {
-    const d = join.day(date, { atMost }), w = join.week(date), logged = doneOn(date), can = !!d.segments, s = d.session;
+    const d = join.day(date, { atMost, extra }), w = join.week(date), logged = doneOn(date), can = !!d.segments, s = d.session;
     const lowDay = !can && !logged.length && !d.over && s && !d.state.hold && join.checkin(date)?.flag === 'none';
-    const name = logged.length ? 'Done for today' : can ? s.name : d.over ? 'All twelve weeks done' : d.classToday ? 'Class today' : d.state.hold || lowDay ? 'Rest today' : 'Day off';
+    const name = logged.length ? 'Done for today' : can ? s.name : d.over ? 'All twelve weeks done' : d.classToday ? 'BJJ today' : d.state.hold || lowDay ? 'Rest today' : 'Day off';
     /* The plan's own line about the day, unless the coach has something particular to say */
     const plain = isPlain(d), why = logged.length ? `${logged.map(e => e.name).join(' and ')}. ${d.why}` : plain ? s.why : d.why;
     const small = [];
@@ -222,7 +226,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
       top: [tag() || h('span', { class: 'word' }, 'Mat ready'), h('nav', { 'aria-label': 'Screens' }, !d.over && button('Your week', () => { weekOn = 0; go('week'); }), button('Your bells', () => go('bells')), button('Settings', () => go('settings')))],
       body: [notices(d), h('p', { class: 'when' }, d.over ? dateText(date) : `${dateText(date)}. Week ${d.pos.week + 1} of ${join.weeks}`), title(name, { class: name.length > 20 ? 'long' : null }),
         can && h('p', { id: 'version', class: 'meta' }, d.version !== 'full' && !d.planEasy && `${VERSION[d.version]}. `, h('b', {}, `${d.minutes} minutes`), `. ${effortWords(d.effort, d.session?.type)}`),
-        h('p', { id: 'why' }, d.over && !logged.length ? 'You have done the plan. Every mark is on your bells.' : why, moved(w) && !d.over && [' ', button('Why the week moved', () => { const p = root.querySelector('.dayline'); p.classList.remove('auto'); p.scrollIntoView({ block: 'nearest' }); }, { class: 'move why' })]), !can && d.notes.map(n => h('p', {}, n)), d.classToday && !logged.length && classForm(), !d.over && week(w), can && picker(), small.length > 0 && h('div', { class: 'small' }, small)],
+        h('p', { id: 'why' }, d.over && !logged.length ? 'You have done the plan. Every mark is on your bells.' : why, moved(w) && !w.own && !d.over && [' ', button('Why the week moved', () => { const p = root.querySelector('.dayline'); p.classList.remove('auto'); p.scrollIntoView({ block: 'nearest' }); }, { class: 'move why' })]), !can && d.notes.map(n => h('p', {}, n)), d.classToday && !logged.length && [classForm(), h('div', { class: 'small' }, button('See what the plan had', () => { peek = w.days.find(x => x.isToday); peekFrom = 'home'; go('day'); }), button('No BJJ today', () => { join.setBjj(date, date, false); show(); }))], !d.over && week(w), can && picker(), small.length > 0 && h('div', { class: 'small' }, small)],
       foot: can ? [button('Get ready', () => go('session'), { class: 'main', disabled: !canStart(), onpointerdown: () => bell?.heat(.55), onpointerleave: () => { if (screen === 'home') bell?.heat(0); } })] : [button(mine ? 'See your mark' : 'Your bells', () => { go('bells'); if (mine) pick(mine.id); }, { class: 'side wide' })],
     });
   }
@@ -232,10 +236,10 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   let weekOn = 0, peek = null, peekFrom = 'home';
   const weekAt = n => { if (!n) return join.week(date); const first = addDays(plan.start, (join.day(date).pos.week + n) * 7); const w = join.week(first); return { ...w, days: w.days.map(x => ({ ...x, isToday: x.date === date })) }; };
   /* One word for the kind of day it is */
-  const KIND = { strength: 'Lift', easy: 'Easy', hard: 'Hard' }, kindOf = x => x.status === 'class' ? 'Class' : !x.session ? 'Off' : x.session.day === 4 ? 'Loosen' : KIND[x.session.type] || '';
-  const DID = { done: ', done', missed: ', not done' }, titleOf = x => x.title || (x.status === 'class' ? 'Class' : 'Day off'), markOn = x => doneOn(x.date).map(e => markFor(e.id)).find(Boolean);
+  const KIND = { strength: 'Lift', easy: 'Easy', hard: 'Hard' }, kindOf = x => x.bjj ? 'BJJ' : !x.session ? 'Off' : x.session.day === 4 ? 'Loosen' : KIND[x.session.type] || '';
+  const DID = { done: ', done', missed: ', not done' }, titleOf = x => x.title || 'Day off', markOn = x => doneOn(x.date).map(e => markFor(e.id)).find(Boolean);
   /** A day he has tapped: his mark if he has done it, today's own page if it is today, and what is coming if it is not here yet */
-  function openDay(x, from) { const got = markOn(x); if (got) { go('bells'); return pick(got.id); } if (x.isToday && join.day(date, { atMost }).segments) return go('session'); peek = x; peekFrom = from; go('day'); }
+  function openDay(x, from) { picking = false; const got = markOn(x); if (got) { go('bells'); return pick(got.id); } if (x.isToday && join.day(date, { atMost, extra }).segments) return go('session'); peek = x; peekFrom = from; go('day'); }
   /* Seven days, each a block with the kind of day in it, that fills with the colour of its mark once it is done. Tap one to see what is in it. */
   function week(w) {
     const line = h('p', { class: 'dayline auto' }); put(line, moved(w));
@@ -245,26 +249,40 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   function weekScreen() {
     const w = weekAt(weekOn), n = join.day(date).pos.week + weekOn + 1, why = weekOn ? '' : moved(w), block = plan.blocks.find(b => b.weeks.includes(n));
     return page('weeks', { bellSpace: false, top: [backTo(), tag()],
-      body: [h('p', { class: 'when' }, `Week ${n} of ${join.weeks}. ${block.name}`), title(weekOn === 0 ? 'Your week' : weekOn === 1 ? 'Next week' : `Week ${n}`), why && h('p', {}, why), h('p', {}, 'Tap a day to see every step.'),
+      body: [h('p', { class: 'when' }, `Week ${n} of ${join.weeks}. ${block.name}`), title(weekOn === 0 ? 'Your week' : weekOn === 1 ? 'Next week' : `Week ${n}`), why && h('p', {}, why), h('p', {}, 'Tap a day to see it, move it or change it.'), message && h('p', { role: 'status', class: 'box' }, message), w.own && h('p', {}, 'You have changed this week. ', button('Put the plan’s order back', () => { join.planOrder(w.days[0].date); message = ''; show(); }, { class: 'quiet' })),
         h('ol', { class: 'days' }, w.days.map(x => {
-          const now1 = x.isToday && join.day(date, { atMost }), d = x.status === 'done' ? null : now1?.segments ? now1 : join.preview(x, date), got = markOn(x), log = doneOn(x.date), about = d ? focusFor(d).what : x.status === 'class' ? 'The class is your session' : log.length ? facts(log[0]) : 'Walk, eat, sleep';
+          const now1 = x.isToday && join.day(date, { atMost, extra }), d = x.status === 'done' ? null : now1?.segments ? now1 : join.preview(x, date), got = markOn(x), log = doneOn(x.date), about = d ? focusFor(d).what : x.status === 'class' ? x.session && x.session.type !== 'off' ? `Instead of ${x.session.name}` : 'Jiu-jitsu' : log.length ? facts(log[0]) : 'Walk, eat, sleep';
           return h('li', {}, h('button', { type: 'button', class: x.status, 'aria-current': x.isToday ? 'date' : null, onclick: () => openDay(x, 'week') },
             h('span', { class: 'on' }, h('b', {}, x.name.slice(0, 3)), shortDate(x.date)), h('span', { class: 'do' }, h('b', {}, titleOf(x)), h('span', {}, about)),
             h('span', { class: 'much' }, x.isToday && h('em', {}, 'Today'), x.status === 'done' ? h('em', { style: `background:${effortColour(got?.effort)};color:${textOn(effortColour(got?.effort))}` }, 'Done') : x.status === 'missed' ? 'Not done' : d && `${d.minutes} min`)));
         }))],
       foot: [button(weekOn > 1 ? 'Week before' : 'This week', () => { weekOn--; show(); }, { class: 'side', disabled: !weekOn }), button(weekOn ? 'Week after' : 'Next week', () => { weekOn++; show(); }, { class: 'side', disabled: n >= join.weeks })] });
   }
+  /* ---------- moving a day, and BJJ. All of it only ever changes the one week ---------- */
+  const realDay = d => new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { weekday: 'long' });
+  const weekOf = d => { const n = Math.floor(daysBetween(plan.start, d) / 7) - join.day(date).pos.week; return n < 0 ? null : weekAt(n); }, dayAt = d => weekOf(d)?.days.find(x => x.date === d) || null;
+  let picking = false;
+  function swapped(a, b, to = 'week') { if (!join.swapDays(date, a, b)) return; picking = false; atMost = 'full'; const say = d => { const x = dayAt(d); return `${realDay(d)}: ${titleOf(x)}`; }, on = [a, b].sort(); weekOn = Math.floor(daysBetween(plan.start, a) / 7) - join.day(date).pos.week; go(to); message = `Done. ${on.map(say).join('. ')}.`; show(); }
+  function arrangeBox(x) {
+    if (!x || x.status === 'done') return null; const w = weekOf(x.date), now1 = w?.days.find(y => y.isToday), has = x.bjj || x.session, others = (w?.days || []).filter(y => y.date !== x.date && y.date >= date && y.status !== 'done');
+    const early = now1 && !x.isToday && has && !x.bjj;
+    return h('section', { class: 'arrange' }, h('div', { class: 'small' },
+      early && (now1.status !== 'done' ? button('Do it today', () => swapped(x.date, date)) : button('Do it today as well', () => { extra = x.session.day; go('session'); })),
+      others.length > 0 && button(has ? 'Move it to another day' : 'Put a workout here', () => { picking = !picking; show(); }, { 'aria-expanded': String(picking) }),
+      x.status !== 'missed' && button(x.bjj ? 'No BJJ, give me the workout' : 'Mark it as BJJ', () => { join.setBjj(date, x.date, !x.bjj); picking = false; peek = dayAt(x.date); if (screen === 'session') { peekFrom = 'home'; go('day'); } else show(); })),
+      picking && h('div', { class: 'swap' }, h('p', {}, has ? 'Swap it with which day?' : 'Which one goes here?'), h('ul', {}, others.filter(y => has || y.session || y.bjj).map(y => h('li', {}, button([h('b', {}, realDay(y.date)), h('span', {}, titleOf(y))], () => swapped(x.date, y.date)))))));
+  }
   function dayScreen() {
-    const x = peek, d = x && join.preview(x, date), to = button(peekFrom === 'week' ? 'Back to the week' : 'Back', () => go(peekFrom), { class: 'side' }); if (!x) { screen = 'home'; return home(); }
-    const when = `${dateText(x.date)}${x.status === 'missed' ? '. Not done' : x.isToday ? '. Today' : ''}`;
-    if (!d) return page('day', { bellSpace: false, top: [backTo(peekFrom), tag()], body: [h('p', { class: 'when' }, when), title(titleOf(x)), h('p', { id: 'why' }, x.status === 'class' ? 'The class is your session that day.' : 'Nothing to do. Walk, eat, sleep.')], foot: [to] });
-    return page('day', { bellSpace: false, top: [backTo(peekFrom), tag()],
-      body: [h('p', { class: 'when' }, when), title(d.session.name, { class: d.session.name.length > 18 ? 'long' : null }), h('p', { class: 'meta' }, h('b', {}, `${d.minutes} minutes`), `. ${effortWords(d.effort, d.session.type)}`), briefOf(d), focusFor(d).think !== d.session.why && h('p', {}, d.session.why),
-        d.tests.length > 0 && testsOfDay(d), stepsOfDay(d), x.status !== 'missed' && h('p', { class: 'hint' }, 'This is how it stands now. Your weights, and how you feel on the day, can change it.')], foot: [to] });
+    const x = peek && (peek = dayAt(peek.date) || peek), bjj = x?.status === 'class', d = x && join.preview(x, date, true), to = button(peekFrom === 'week' ? 'Back to the week' : 'Back', () => go(peekFrom), { class: 'side' }); if (!x) { screen = 'home'; return home(); }
+    const when = `${dateText(x.date)}${x.status === 'missed' ? '. Not done' : x.isToday ? '. Today' : ''}`, top = [backTo(peekFrom), tag()];
+    if (!d || bjj) return page('day', { bellSpace: false, top, body: [h('p', { class: 'when' }, when), title(titleOf(x)), h('p', { id: 'why' }, bjj ? 'BJJ is your session that day.' : 'Nothing to do. Walk, eat, sleep.'), arrangeBox(x), d && [h('h2', {}, `The plan had: ${d.session.name}`), h('p', { class: 'meta' }, h('b', {}, `${d.minutes} minutes`), `. ${effortWords(d.effort, d.session.type)}`), stepsOfDay(d)]], foot: [to] });
+    return page('day', { bellSpace: false, top,
+      body: [h('p', { class: 'when' }, when), title(d.session.name, { class: d.session.name.length > 18 ? 'long' : null }), h('p', { class: 'meta' }, h('b', {}, `${d.minutes} minutes`), `. ${effortWords(d.effort, d.session.type)}`), arrangeBox(x), briefOf(d), focusFor(d).think !== d.session.why && h('p', {}, d.session.why),
+        setBox(d), d.tests.length > 0 && testsOfDay(d), stepsOfDay(d), x.status !== 'missed' && h('p', { class: 'hint' }, 'This is how it stands now. How you feel on the day can change it.')], foot: [to] });
   }
   function classForm() {
-    const f = h('form', { class: 'class', onsubmit: e => { e.preventDefault(); const d = new FormData(f); join.logClass(date, { minutes: +d.get('minutes') || 60, effort: +d.get('effort') || null }); show(); } },
-      stepper('Minutes', 60, () => {}, { name: 'minutes', min: 5, max: 240, step: 5 }), stepper('Effort out of 10', null, () => {}, { name: 'effort', min: 1, max: 10 }), h('button', { type: 'submit' }, 'I went to class'));
+    const f = h('form', { class: 'class', onsubmit: e => { e.preventDefault(); const d = new FormData(f); join.logClass(date, { minutes: +d.get('minutes') || 60, effort: +d.get('effort') || null }); send2(); show(); } },
+      stepper('Minutes', 60, () => {}, { name: 'minutes', min: 5, max: 240, step: 5 }), stepper('Effort out of 10', null, () => {}, { name: 'effort', min: 1, max: 10 }), h('button', { type: 'submit' }, 'I did BJJ'));
     return f;
   }
 
@@ -281,14 +299,14 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
       groups.map(g => h('section', { class: 'block' }, h('h3', {}, g.name), g.list[0].items ? [h('p', {}, `${clockText(g.list[0].seconds)}${g.list[0].rounds ? `, ${some(g.list[0].rounds, 'round')}` : ', as many rounds as you can'}`), h('ol', {}, g.list[0].items.map(i => h('li', {}, h('div', {}, moveButton(i.move), h('p', {}, i.text)))))] : h('ol', {}, g.list.map(step))))];
   }
   function sessionScreen() {
-    const d = join.day(date, { atMost }); if (!d.segments) { screen = 'home'; return home(); }
+    const d = join.day(date, { atMost, extra }); if (!d.segments) { screen = 'home'; return home(); }
     return page('session', {
       bellSpace: false, top: [backTo(), tag()],
       body: [h('p', { class: 'when' }, `${VERSION[d.version]}, ${d.minutes} minutes. ${effortWords(d.effort, d.session?.type)}`), title(d.session.name), briefOf(d, 'Today’s focus'),
         h('p', { class: 'folkline' }, `${PEOPLE[whoNow()].name} is showing you the moves today. `, button('Change', openPeople, { class: 'quiet', 'aria-label': 'Change who shows you the moves' })),
-        !isPlain(d) && h('p', { id: 'why' }, d.why), d.notes.map(n => h('p', {}, n)),
+        extra ? h('p', { id: 'why' }, 'Your second one today. Stop early if you have had enough.') : arrangeBox(join.week(date).days.find(x => x.isToday)), !extra && !isPlain(d) && h('p', { id: 'why' }, d.why), d.notes.map(n => h('p', {}, n)),
         heartBox(),
-        d.weights.length > 0 && [h('h2', {}, 'Your weights'), h('ul', { class: 'weights' }, d.weights.map(weightLine))],
+        setBox(d),
         d.alt && [h('h2', {}, 'Machine'), h('div', { class: 'opts n3 alone' }, d.alt.slice().sort().map(a => h('label', {}, h('input', { type: 'radio', name: 'machine', value: a, checked: a === d.alt[0], onchange: () => { store.set('machine', a); show(); } }), h('span', {}, join.name(a)))))],
         d.tests.length > 0 && testsOfDay(d, 'Tests today'),
         stepsOfDay(d),
@@ -296,11 +314,19 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
       foot: [startButton(d)],
     });
   }
-  function weightLine(w) {
-    const all = join.steps(w.move), i = all.findIndex(l => kgOf(l) === kgOf(w.load)), to = l => { join.saveWeight(w.key, l); show(); };
-    return h('li', {}, h('div', { class: 'what' }, h('span', {}, w.name + (w.circuit ? ', against the clock' : '')), h('b', {}, loadWords(w.load))),
-      h('div', { class: 'pair' }, button('Lighter', () => to(all[i - 1]), { 'aria-label': `Lighter ${w.name}`, disabled: i <= 0 }), button('Heavier', () => to(all[i + 1]), { 'aria-label': `Heavier ${w.name}`, disabled: i >= all.length - 1 })),
-      w.from !== 'plan' && kgOf(w.load) !== kgOf(w.planned) && h('p', {}, `The plan has ${loadWords(w.planned)}.`), w.why && h('p', {}, w.why), w.up && h('p', { class: 'up' }, `${w.up.why} `, button(`Use ${loadWords(w.up.load)}`, () => to(w.up.load))));
+  /* Weights, reps, seconds and rounds, one line for each move. Every tap is kept, for this time and the next */
+  const dial = (now1, name, [less, more], down, up) => h('div', { class: 'dial' }, button('−', down, { 'aria-label': `${less} ${name}`, disabled: !down }), h('b', {}, now1), button('+', up, { 'aria-label': `${more} ${name}`, disabled: !up }));
+  function setBox(d) {
+    const rows = [], row = (block, key, name) => { let r = rows.find(x => x.key === key); if (!r) rows.push(r = { block, key, name }); return r; }, clock = s => s.items ? ', against the clock' : '';
+    for (const k of d.knobs || []) if (k.kind === 'rounds') row(k.block, k.key, 'Rounds').k = k;
+    const order = d.segments.flatMap(s => s.change || s.kind === 'cool' ? [] : (s.items || [s]).filter(x => x.move).map(x => ({ key: join.weightKey(x, !!s.items), block: s.block, move: x.move, name: join.name(x.move) + clock(s) })));
+    for (const o of order) { const w = d.weights.find(x => x.key === o.key), k = (d.knobs || []).find(x => x.kind !== 'rounds' && x.key === `${x.kind}:${o.key}`); if (w || k) Object.assign(row(o.block, o.key, o.name), { w, k }); }
+    if (!rows.length) return null; const blocks = [...new Set(d.segments.map(s => s.block))].filter(b => rows.some(r => r.block === b));
+    const number = k => { const to = n => () => { join.setNumber(k.key, n, k.plan, d.session.week); show(); }, unit = k.kind === 'hold' ? 'sec' : k.kind === 'rounds' ? 'round' : 'rep', name = k.kind === 'rounds' ? k.block : join.name(k.move); return dial(k.kind === 'hold' ? `${k.now} sec` : some(k.now, unit), name, k.kind === 'hold' ? ['Shorter', 'Longer'] : [`Fewer ${unit}s,`, `More ${unit}s,`], k.now > k.min && to(k.now - k.step), k.now < k.max && to(k.now + k.step)); };
+    const weight = w => { const all = join.steps(w.move), i = all.findIndex(l => kgOf(l) === kgOf(w.load)), to = l => l && (() => { join.saveWeight(w.key, l); show(); }); return dial(loadWords(w.load), w.name, ['Lighter', 'Heavier'], to(all[i - 1]), to(all[i + 1])); };
+    const line = ({ name, w, k }) => { const other = [w && w.from !== 'plan' && kgOf(w.load) !== kgOf(w.planned) && loadWords(w.planned), k && k.now !== k.plan && (k.kind === 'hold' ? `${k.plan} sec` : some(k.plan, k.kind === 'rounds' ? 'round' : 'rep'))].filter(Boolean);
+      return h('li', {}, h('span', { class: 'name' }, name), w && weight(w), k && number(k), other.length > 0 && h('p', {}, `The plan has ${other.join(' and ')}.`), w?.why && h('p', {}, w.why), w?.up && h('p', { class: 'up' }, `${w.up.why} `, button(`Use ${loadWords(w.up.load)}`, () => { join.saveWeight(w.key, w.up.load); show(); }))); };
+    return h('section', { class: 'setbox' }, h('h2', {}, d.knobs?.length ? 'Weights, reps and rounds' : 'Your weights'), h('p', {}, 'Change anything. It is remembered for next time.'), blocks.map(b => [h('h3', {}, b), h('ul', {}, rows.filter(r => r.block === b).map(line))]));
   }
   /* ---------- his heart rate. Only the iPhone app can hear it, so on the web none of this is ever on the page ---------- */
   const heartLine = e => heartWords(e?.heart) && h('p', { class: 'heart' }, `Heart rate: ${heartWords(e.heart).toLowerCase()}.`);
@@ -325,7 +351,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
 
   /* ---------- who shows him the moves ---------- */
   /** The one he has chosen, or whoever fits today: how he feels and how hard the session is */
-  const forToday = () => { const d = join.day(date, { atMost }); return whoFor({ effort: d.effort, version: d.version, type: d.session?.type, turn: daysBetween(plan.start, date) }); };
+  const forToday = () => { const d = join.day(date, { atMost, extra }); return whoFor({ effort: d.effort, version: d.version, type: d.session?.type, turn: daysBetween(plan.start, date) }); };
   const whoNow = () => { const w = store.get('who', 'auto'); return PEOPLE[w] ? w : forToday(); };
   const dress = () => { figure?.who?.(whoNow())?.catch?.(() => {}); };
   /** Everyone in a row of little pictures. big: the page of its own, where they fill the width instead of sliding */
@@ -567,10 +593,19 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
       for (const [id, v] of Object.entries(form.tests)) if (v != null) logTest(id, v, about.date, r.runId);
       const timed = r.circuits.find(c => c.time != null && engineTest(about, c)); if (timed) logTest('grinder3', timed.time, about.date, r.runId);
       join.settle(about);
-      changed = act(form.felt, { join, store, segments: engine.state().segments, rows: form.rows, version: about.version, circuits: r.circuits }); const words = feltWords(form.felt, join.name);
+      changed = act(form.felt, { join, store, segments: engine.state().segments, rows: form.rows, version: about.version, circuits: r.circuits, knobs: about.knobs, week: +/^w(\d+)/.exec(about.key)?.[1] }); const words = feltWords(form.felt, join.name);
       if (words.length) keepNote(store, { at: now(), day: today(), words: words.join('\n'), after: `after ${about.name}${form.effort ? `, effort ${form.effort}` : ''}` });      // it goes with whatever he sends next
     }
-    engine.unload(); shell.session.end(); last = { entry: got.entry, changed, next: join.nextTime(got.entry.coach?.date || got.entry.day).filter(n => !changed.some(c => c.move === n.id)) }; form = null; begun = false; atMost = 'full'; screen = 'saved'; show(); main.focus({ preventScroll: true });
+    engine.unload(); shell.session.end(); send2(); last = { entry: got.entry, changed, next: join.nextTime(got.entry.coach?.date || got.entry.day).filter(n => !changed.some(c => c.move === n.id)) }; form = null; begun = false; atMost = 'full'; screen = 'saved'; show(); main.focus({ preventScroll: true });
+  }
+  /* What he did, in words, for the chat that looks after his plan. Everything since the last time he copied it, this one included */
+  let copySaid = '';
+  const forChat = () => { const from = store.get('chatted') ?? 0, l = store.sessions({ done: true }).filter(e => e.updated > from || e.id === last?.entry.id).sort((a, b) => a.at - b.at).slice(-14); return { upTo: Math.max(from, ...l.map(e => e.updated)), text: [`Mat ready${shell.state.version ? `, version ${shell.state.version}` : ''}`, ...l.map(e => inChat(e, { name: join.name, checkin: join.checkin(e.day), said: notesKept(store).filter(n => n.day === e.day && !/: too /.test(n.words)).map(n => n.words.trim()), tests: testsOf(e).map(t => ({ name: plan.tests.list.find(x => x.id === t.name)?.name || t.name, value: t.value })) }))].join('\n\n') }; };
+  async function copyForChat() { const { text, upTo } = forChat(); try { await (nav || navigator).clipboard.writeText(text); store.set('chatted', upTo); copySaid = 'Copied. Paste it into our chat.'; } catch { copySaid = 'This phone would not copy it.'; } if (screen === 'saved') show(); copySaid = ''; }
+  function learnBox() {
+    const a = sender?.is;
+    return h('section', { class: 'copy' }, h('h2', {}, 'Help the plan learn'), a?.on ? h('p', { role: 'status' }, a.busy ? 'Sending this workout to your private store.' : a.behind ? a.wrong || 'Not sent yet. It goes by itself when there is a signal.' : 'This workout is in your private store. Nothing to copy.') : h('p', {}, 'Copy what you did, and paste it into our chat.'),
+      (!a?.on || (a.behind && !a.busy)) && h('div', { class: 'row' }, button('Copy for our chat', copyForChat)), copySaid && h('p', { role: 'status' }, h('b', {}, copySaid)));
   }
   /* A copy of the whole record, kept off the phone. copied: { upTo: the newest session in it, on: the day }. */
   const notCopied = () => { const upTo = store.get('copied')?.upTo ?? 0; return store.sessions().filter(e => e.updated > upTo).length; };
@@ -595,7 +630,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     return page('saved', {
       top: [tag()],
       body: [title('Saved'), h('p', { id: 'saved' }, `${e.name}, ${clockText(e.seconds)}${e.effort ? `, effort ${e.effort}` : ''}.`), heartLine(e),
-        !demo && copyBox(),
+        learnBox(), !demo && copyBox(),
         (last.next.length > 0 || last.changed.length > 0) && [h('h2', {}, 'Next time'), h('ul', { class: 'plainlist next' }, last.changed.map(n => h('li', {}, h('b', {}, n.name), ': ' + n.why)), moved.map(n => h('li', {}, h('b', {}, n.name), ': ' + n.why)), same.length > 0 && h('li', {}, h('b', {}, 'Same weight again'), `: ${same.map(n => `${n.name} ${loadWords(n.load)}`).join(', ')}. The plan sets the reps.`))],
         e.felt && [h('h2', {}, 'What you said'), h('ul', { class: 'plainlist' }, feltWords(e.felt, join.name).map(t => h('li', {}, t))), h('p', { class: 'hint' }, 'It is kept with this workout. Tap Tell us how it went to send it.')],
         words.length > 0 && [h('h2', {}, 'What your mark says'), h('div', { class: 'says' }, words.map(t => h('p', {}, t)))]],
@@ -688,12 +723,12 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
     const go2 = async () => { add(); const l = notesKept(store).filter(n => !n.sent); if (!l.length) { told = 'Write something first.'; return show(); } const how = await send(store, l, v, nav); told = { shared: 'Sent.', copied: 'Copied. Now paste it into a message.', stopped: 'Not sent. It is kept here until you send it.', failed: 'It could not be sent or copied. It is kept here.' }[how]; if (screen === 'tell') show(); };
     const words = told; told = '';
     return page('tell', { bellSpace: false, top: [backTo(), tag()],
-      body: [title('Tell us'), h('p', {}, 'Say it how you like. Send opens your phone’s Share list, so you choose who gets it. Nothing goes anywhere by itself.'), box, words && h('p', { role: 'status' }, h('b', {}, words)),
+      body: [title('Tell us'), h('p', {}, 'Say it how you like. Send opens your phone’s Share list, so you choose who gets it.'), box, words && h('p', { role: 'status' }, h('b', {}, words)),
         notes.length > 0 && [h('h2', {}, 'What you have written'), h('ul', { class: 'notes' }, notes.slice().reverse().map(n => h('li', {}, h('p', { class: 'when' }, `${dateText(n.day)}${n.after ? `, ${n.after}` : ''}. ${n.sent ? 'Sent' : 'Not sent yet'}`), h('p', {}, n.words), button('Delete', () => { drop(store, n.at); show(); }, { class: 'quiet', 'aria-label': `Delete the note from ${dateText(n.day)}` }))))]],
       foot: [button('Keep for later', () => { told = add() ? 'Kept on this phone.' : 'Write something first.'; show(); }, { class: 'side' }), button('Send', go2, { class: 'main' })] });
   }
   function settingsScreen() {
-    const kept = store.get('classes'), c = { from: kept?.from || null, days: Array.isArray(kept?.days) ? kept.days : [] }, help = shell.install.help();
+    const help = shell.install.help();
     const box = (words, on, set) => h('label', { class: 'tick' }, h('input', { type: 'checkbox', checked: on, onchange: e => { set(e.target.checked); show(); } }), h('span', {}, words));
     const choose = (name, value, options, set) => h('div', { class: 'opts stack' }, options.map(([v, t, about]) => h('label', {}, h('input', { type: 'radio', name, value: v, checked: v === value, onchange: () => { set(v); show(); } }), h('span', {}, h('b', {}, t), about && h('small', {}, about)))));
     const v = shell.state;
@@ -705,7 +740,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
         h('h2', {}, 'Your music'), choose('kind', store.get('soundKind', 'over'), [['over', 'Beep over my music', 'Your music keeps playing. No beeps if the phone is on silent'], ['silent', 'Beep even on silent', 'You always hear it, but your music stops']], x => { store.set('soundKind', x); soundKind(); }),
         !navigator.audioSession && h('p', {}, 'This browser does not offer the choice, so it decides for itself.'),
         heartBox(true),
-        h('h2', {}, 'Class days'), h('p', {}, 'On these days the class is your session.'), h('div', { class: 'opts n7' }, ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n, i) => h('label', {}, h('input', { type: 'checkbox', name: 'class', value: i, checked: c.days.includes(i), onchange: e => { store.set('classes', { from: c.from || date, days: e.target.checked ? [...c.days, i] : c.days.filter(x => x !== i) }); show(); } }), h('span', {}, n)))),
+        sender?.can && awayBox(),
         h('h2', {}, 'Swings'), box('Someone has shown me how to swing a kettlebell', store.get('swingShown', false), x => store.set('swingShown', x)), h('p', {}, plan.safety[2]),
         h('h2', {}, 'Keep yourself safe'), safety(),
         h('h2', {}, 'Who shows you the moves'), h('p', {}, PEOPLE[store.get('who', 'auto')] ? `${PEOPLE[store.get('who')].name}, every time.` : `Someone who fits the day. Today, ${PEOPLE[whoNow()].name}.`), h('div', { class: 'row' }, button('Choose', openPeople)),
@@ -715,6 +750,14 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
         h('h2', {}, 'This app'), h('p', {}, `${{ ready: 'Works with no signal.', starting: 'Getting ready to work with no signal.', failed: 'Not saved for no signal yet. It keeps trying.', unsupported: 'This browser cannot save it for no signal.', off: 'Working copy: always needs the computer it runs on.' }[v.offline] || ''}${v.version ? ` Version ${v.version}.` : ''}`), !v.app && h('div', { class: 'row' }, button('Look for a new version', async e => { const b = e.target; await shell.updates.check?.(); if (screen === 'settings') put(b, shell.state.update === 'ready' ? 'There is one. Use it from home' : 'You have the newest'); }))],
     });
   }
+  let awaySaid = '';
+  function awayBox() {
+    const a = sender.is, at = a.at && new Date(a.at), key = h('input', { type: 'password', id: 'awaykey', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'The key to your private store', placeholder: 'Paste the key here' }), said = awaySaid; awaySaid = '';
+    return h('section', {}, h('h2', {}, 'Your private store'), h('p', {}, 'After each workout your whole record goes to a private place on your own GitHub: workouts, check-ins and notes. Only you, and what you let in, can read it.'),
+      a.on ? [h('p', { role: 'status' }, a.busy ? 'Sending now.' : a.behind ? a.wrong || 'Something is waiting to go.' : `Up to date.${at ? ` Last sent ${dateText(dayKey(a.at))}, ${at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.` : ''}`), h('div', { class: 'row' }, a.behind && !a.busy && button('Send it now', () => { send2(); show(); }), button('Stop sending', () => { sender.stop(); show(); }))]
+        : h('form', { class: 'away', onsubmit: async e => { e.preventDefault(); const b = e.target.querySelector('button'), v = key.value; b.disabled = true; put(b, 'Trying it'); awaySaid = await sender.start(v) || 'It works. Your record is there now.'; if (screen === 'settings') show(); } }, key, h('button', { type: 'submit' }, 'Connect')), said && h('p', { role: 'status' }, h('b', {}, said)));
+  }
+  const offAway = sender?.on(() => { if (['saved', 'settings'].includes(screen) && !document.activeElement?.matches?.('input')) show(); });
   const installHelp = help => [help.warn && h('p', {}, help.warn), h('ol', { class: 'steps' }, help.steps.map(s => h('li', {}, s))), help.can && h('div', { class: 'row' }, button('Add it', () => shell.install.prompt()))];
 
   /* ---------- the engine speaks, the rest follows ---------- */
@@ -779,7 +822,7 @@ export async function startApp({ root, files, shell, now = () => Date.now(), sto
   else if (!back.ok && shell.session.unfinished) shell.session.end();
   warnSaving(); go('home'); if (back.ok && screen === 'live') { message = 'You were part way through this. Tap Carry on when you are ready.'; paint(); }
 
-  return { store, engine, session, voice, shell, join, plan, frame, draw, go, start, pick, openMove, settle, getFigure, marks, markFor, bell, screen: () => screen, scene: () => live?.scene ?? null, wall: () => wall, over: () => over, day: () => join.day(date, { atMost }),
-    stop() { gone = true; clearTimeout(later); win.clearInterval(timer); if (raf) win.cancelAnimationFrame(raf); raf = 0; offShell(); offPulse?.(); offCopies?.(); seeDark.disconnect(); for (const k of ['pointerdown', 'click']) document.removeEventListener(k, wakeSound); page0.removeEventListener('visibilitychange', seen); win.removeEventListener?.('resize', resized); session.detach(); wall?.destroy(); wall = null; bell?.destroy(); figure?.destroy(); voice.destroy?.(); root.replaceChildren(); } };
+  return { store, engine, session, voice, shell, join, plan, frame, draw, go, start, pick, openMove, settle, getFigure, marks, markFor, bell, screen: () => screen, scene: () => live?.scene ?? null, wall: () => wall, over: () => over, day: () => join.day(date, { atMost, extra }),
+    stop() { gone = true; clearTimeout(later); win.clearInterval(timer); if (raf) win.cancelAnimationFrame(raf); raf = 0; offShell(); offPulse?.(); offCopies?.(); offAway?.(); seeDark.disconnect(); for (const k of ['pointerdown', 'click']) document.removeEventListener(k, wakeSound); page0.removeEventListener('visibilitychange', seen); win.removeEventListener?.('resize', resized); session.detach(); wall?.destroy(); wall = null; bell?.destroy(); figure?.destroy(); voice.destroy?.(); root.replaceChildren(); } };
 }
 export { COLOUR_WORDS };

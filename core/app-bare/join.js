@@ -125,12 +125,18 @@ export function createJoin({ plan, strength, engineMoves, store, coach = Coach }
   const coachId = s => s.strength ? 'strength-' + s.strength.toLowerCase() : Object.keys(NEXT).find(k => NEXT[k] === s.day) || 'day-' + s.day;
   const weekOf = date => planDay(plan.start, date, weeks);
   const sessionsOf = w => [1, 2, 3, 4, 5, 6, 7].map(d => plan.sessions[`w${w + 1}d${d}`]);
-  const coachWeek = w => sessionsOf(w).filter(s => s.type !== 'off').map(s => ({
-    day: s.day - 1, id: coachId(s), name: s.name, minutes: s.minutes,
+  /* His own week: seven places, each holding one of the plan's seven days. { s: which of the plan's days, bjj: he trains BJJ instead, off: nothing }.
+     Kept only for a week he has changed. Without one the coach lays the week out, as it always did. */
+  const weekName = w => 'week:' + (w + 1);
+  const own = w => { const v = store.get(weekName(w)); return Array.isArray(v) && v.length === 7 && v.every(x => x && Number.isInteger(x.s)) && v.map(x => x.s).sort().join('') === '1234567' ? v : null; };
+  const places = w => { const mine = own(w), all = sessionsOf(w); return mine ? mine.map(x => x.off ? null : all[x.s - 1]) : all; };
+  const coachDay = (s, day) => ({
+    day, id: coachId(s), name: s.name, minutes: s.minutes,
     kind: s.type === 'strength' ? 'strength' : s.day === 4 ? 'mobility' : 'engine', hard: s.type === 'strength' || s.type === 'hard',
     priority: { A: 1, B: 2, C: 3 }[s.strength] ?? { hard: 4, easy: s.day === 4 ? 6 : 5 }[s.type] ?? 9,
     moves: [...new Set(s.segments.map(x => x.move))].filter(id => coachMoves[id]),
-  }));
+  });
+  const coachWeek = w => places(w).flatMap((s, i) => s && s.type !== 'off' ? [coachDay(s, i)] : []);
 
   /* A session from the original app has no coach entry, so it is described by the day it was planned for. */
   function entryOf(e) {
@@ -140,8 +146,9 @@ export function createJoin({ plan, strength, engineMoves, store, coach = Coach }
   }
   const settings = prefix => store.entries().filter(e => e.type === 'setting' && !e.gone && e.name.startsWith(prefix));
   function coachState(date) {
+    const at = weekOf(date).week, mine = own(at), first = addDays(plan.start, at * 7);
     return coach.newState({
-      start: plan.start, week: coachWeek(weekOf(date).week), moves: coachMoves, hold: store.get('hold'), classes: store.get('classes', {}),
+      start: plan.start, week: coachWeek(weekOf(date).week), moves: coachMoves, hold: store.get('hold'), fixed: !!mine, classes: mine ? { from: first, days: mine.flatMap((x, i) => x.bjj ? [((daysBetween('2024-01-01', addDays(first, i)) % 7) + 7) % 7] : []) } : {},      // BJJ is only ever on a day he has marked himself
       profile: { swingShown: store.get('swingShown', false), pullMax: plan.tests.list.find(t => t.id === 'pullups')?.week1 ?? 3 },
       kit: { kettlebells: bells, dumbbells: singles.map(lb => kgOf({ lb })) },
       checkins: Object.fromEntries(settings('checkin:').map(e => [e.name.slice(8), e.value])),
@@ -199,27 +206,86 @@ export function createJoin({ plan, strength, engineMoves, store, coach = Coach }
   }
   function planned(state, date, slot) {
     if (!slot || slot.kind === 'class') return null;
-    return (slot.kind === 'strength' && strengthFor(state, date)) || sessionsOf(weekOf(date).week).find(s => coachId(s) === slot.id) || null;
+    return (slot.kind === 'strength' && !state.fixed && strengthFor(state, date)) || sessionsOf(weekOf(date).week).find(s => coachId(s) === slot.id) || null;
   }
   /** The seven days as they stand: {date, name, status: done, missed, off, class or planned, title}. */
   function week(date) {
     const state = coachState(date), w = coach.arrangeWeek(state, date); let left = null;
-    const wk = weekOf(date), done = new Set(state.log.filter(e => e.date >= w.monday && e.date <= date).map(e => e.id));
+    const wk = weekOf(date), mine = own(wk.week), done = new Set(state.log.filter(e => e.date >= w.monday && e.date <= date).map(e => e.id));
     left = sessionsOf(wk.week).filter(s => s.strength && !done.has(coachId(s))).sort((a, b) => a.strength < b.strength ? -1 : 1);
     const first = left[0], where = [];
     const days = w.days.map(d => {
-      const log = store.sessions({ done: true }).filter(e => e.day === d.date), lift = d.status === 'planned' && d.session.kind === 'strength' ? left.shift() : null, s = sessionsOf(wk.week)[d.day];
+      const log = store.sessions({ done: true }).filter(e => e.day === d.date), lift = !mine && d.status === 'planned' && d.session.kind === 'strength' ? left.shift() : null, s = sessionsOf(wk.week)[mine ? mine[d.day].s - 1 : d.day];
+      const bjj = d.status === 'class' || log.some(e => e.coach?.id === 'class') || (d.status === 'missed' && !!mine?.[d.day].bjj);
       if (lift) where.push({ lift, day: d.name, own: s === lift });
-      const title = log.length ? log.map(e => e.name || 'Session').join(', ') : d.status === 'class' ? 'Class' : lift ? lift.name : d.status === 'planned' ? d.session.name : d.status === 'missed' ? s.name : '';
+      const title = log.length ? log.map(e => e.name || 'Session').join(', ') : bjj ? 'BJJ' : lift ? lift.name : d.status === 'planned' ? d.session.name : d.status === 'missed' ? s.name : '';
       /* what there is, or was, to do that day. Nothing on a day off, even if the plan had something there before it was moved */
       const did = log.length ? sessionsOf(wk.week).find(q => log.some(e => e.coach?.id === coachId(q))) : null;
       const session = d.status === 'off' ? null : did || lift || (d.status === 'planned' && sessionsOf(wk.week).find(q => coachId(q) === d.session.id)) || (s?.type === 'off' ? null : s) || null;
-      return { date: d.date, name: d.name, isToday: d.isToday, status: d.status, title, session };
+      return { date: d.date, name: d.name, isToday: d.isToday, status: d.status, title, session, bjj };
     });
+    if (mine) { const l = days.filter(d => d.status === 'missed' && d.session?.strength && !d.bjj).map(d => d.session.name); return { days, own: true, why: l.length ? `${l.join(' and ')} ${l.length > 1 ? 'have' : 'has'} not been done. Tap ${l.length > 1 ? 'one' : 'it'} to bring it to another day.` : '' }; }
     // The coach says a missed day is gone. The plan moves its lifting on to the next lifting day, so say what really happens.
     const moved = where.find(x => x.lift === first && !x.own), waits = left.map(x => x.name);
     const why = moved && !w.changes.length ? `${first.name} has not been done yet, so it goes on ${moved.day}${waits.length ? `, and ${waits.join(' and ')} waits until next week` : ''}. Nothing else is owed.` : w.why;
     return { days, why };
+  }
+
+  /** The seven places as he sees them now, written down so he can change them */
+  function places7(today, w) {
+    const had = own(w); if (had) return had.map(x => ({ ...x }));
+    const days = week(weekOf(today).week === w ? today : addDays(plan.start, w * 7)).days, out = Array(7).fill(null), left = new Set([1, 2, 3, 4, 5, 6, 7]);
+    const fill = (when, which, more) => days.forEach((d, i) => { const s = which(d); if (!out[i] && when(d) && left.has(s)) { out[i] = { s, ...more }; left.delete(s); } });
+    fill(d => d.status === 'done' || d.status === 'planned', d => d.session?.day); fill(d => d.status === 'off', () => 7); fill(d => d.status === 'missed', d => d.session?.day);
+    fill(d => d.status === 'off', () => Math.min(...left), { off: true }); fill(() => true, () => Math.min(...left)); return out;
+  }
+  const keepWeek = (w, v) => store.set(weekName(w), v.every((x, i) => x.s === i + 1 && !x.bjj && !x.off) ? null : v);
+  const placeOf = d => { const n = daysBetween(plan.start, d); return [Math.floor(n / 7), n % 7]; };
+  /** Two days of the same week change places */
+  function swapDays(today, a, b) { const [w, i] = placeOf(a), [x, j] = placeOf(b); if (w !== x || i === j) return false; const v = places7(today, w); [v[i], v[j]] = [v[j], v[i]]; keepWeek(w, v); return true; }
+  /** BJJ on that one day, or not. What the plan had stays there underneath */
+  function setBjj(today, d, on) { const [w, i] = placeOf(d), v = places7(today, w), { bjj, ...x } = v[i]; v[i] = on ? { ...x, bjj: true } : x; keepWeek(w, v); }
+  const planOrder = d => store.set(weekName(placeOf(d)[0]), null), isOwn = d => !!own(placeOf(d)[0]);
+
+  /* ---------- his own numbers: reps, seconds held and rounds. Weights have a store of their own ----------
+     mine: { 'reps:goblet': { n: his number, was: the plan's when he set it, w: the week } }. More than the plan stays until the plan asks for more,
+     and waits out an easier week. Less than the plan stays until he changes it. */
+  const numbers = () => { const m = store.get('mine'); return m && typeof m === 'object' && !Array.isArray(m) ? m : {}; };
+  function wanted(key, n, s) { const m = numbers()[key]; if (!m || !(m.n > 0) || !(m.was > 0)) return n; return m.n < m.was ? Math.min(m.n, n) : s.easierWeek && m.w !== s.week ? n : Math.max(m.n, n); }
+  function setNumber(key, n, was, week) { const { [key]: _, ...m } = numbers(); store.set('mine', n === was ? m : { ...m, [key]: { n, was, w: week } }); }
+  const REPS = /\b(\d+)((?: slow)? )(reps?|swings?)\b/;
+  /* One round each, or null if the block has none to count. A rest belongs to the round before it */
+  function turnsOf(b) {
+    const turns = [];
+    for (const x of b) { const last = turns[turns.length - 1], id = x.group || COUNT.exec(x.text || '')?.[1] || last?.id; if (!id) return null; if (!last || (id !== last.id && x.kind !== 'rest')) turns.push({ id, segs: [x] }); else last.segs.push(x); }
+    return turns.length && b.some(x => x.kind === 'work') ? turns : null;
+  }
+  function withTurns(turns, n) {
+    const again = (list, k) => list.map(x => ({ ...copy(x), id: `${x.id}-r${k}` })), rest = l => { let i = l.length; while (i && l[i - 1].kind === 'rest') i--; return l.slice(i); }, end = turns[turns.length - 1].segs, out = turns.slice(0, n).map(t => t.segs);
+    if (n < turns.length && !rest(end).length) { const l = out[n - 1]; out[n - 1] = l.slice(0, l.length - rest(l).length); }
+    for (let k = turns.length + 1; k <= n; k++) { if (!rest(end).length) out[out.length - 1] = [...out[out.length - 1], ...again(rest(turns[0].segs), k)]; out.push(again(end, k)); }
+    return out.flatMap((l, i) => l.map(x => ({ ...x, ...(x.text ? { text: x.text.replace(COUNT, `${i + 1} of ${n}`) } : {}), ...(x.group ? { group: x.group.replace(/\d+$/, i + 1) } : {}) })));
+  }
+  const holds = x => x.hold && x.cues?.length && new RegExp(`\\b${x.hold} sec`).test(x.text || '') && (x.cues.length === 1 ? x.cues[0] === x.hold : x.cues.length === 2 && (x.each ? x.cues[0] === x.hold : x.cues[1] === x.hold));
+  /** The session with his own numbers in it, and everything in it that he can change: [{ kind, key, block, move, now, plan, min, max, step }] */
+  function shape(segs, s) {
+    const out = [], knobs = [];
+    for (const { name: block, segs: b } of blocksOf(segs)) {
+      const x = b[0], clock = x.kind === 'circuit', turns = clock || b.some(y => y.test) || x.kind === 'warm' || x.kind === 'cool' ? null : turnsOf(b), n = clock ? !x.test && x.rounds : turns?.length; if (!n) { out.push(...b); continue; }
+      const key = `rounds:${coachId(s)}:${clock ? 'clock' : block}`, min = b.some(y => y.light) ? 2 : 1, now = Math.min(Math.max(wanted(key, n, s), min), 10), seconds = clock && minutesRound(x.seconds * now / n);
+      const made = now === n ? b : clock ? [{ ...x, rounds: now, seconds, block: retitle(x.block, now, seconds) }] : withTurns(turns, now); out.push(...made); knobs.push({ kind: 'rounds', key, block: made[0].block, now, plan: n, min, max: 10, step: 1 });
+    }
+    const sets = new Map(), add = (kind, x, c, seg) => { const key = `${kind}:${weightKey(x, c)}`; if (!sets.has(key)) sets.set(key, { kind, key, block: seg.block, move: x.move, list: [] }); sets.get(key).list.push(x); };
+    for (const [x, c, seg] of parts(out)) if (x.move && !seg.test && seg.kind !== 'warm' && seg.kind !== 'cool' && seg.kind !== 'rest') { if (x.reps && +(REPS.exec(x.text || '')?.[1]) === x.reps) add('reps', x, c, seg); else if (!c && holds(x)) add('hold', x, c, seg); }
+    for (const { list, ...k } of sets.values()) {
+      const plan = Math.max(...list.map(x => x[k.kind])), hold = k.kind === 'hold', min = hold ? 10 : 1, max = hold ? 120 : 40, now = Math.min(Math.max(wanted(k.key, plan, s), min), max), by = now - plan; knobs.push({ ...k, now, plan, min, max, step: hold ? 5 : 1 }); if (!by) continue;
+      for (const x of list) {
+        const was = x[k.kind], n = Math.max(min, was + by), more = n - was; x[k.kind] = n;
+        if (hold) { x.text = x.text.replace(`${was} sec`, `${n} sec`); x.cues = x.cues.length === 1 ? [n] : x.each ? [n, x.cues[1] + 2 * more] : [Math.round(n / 2), n]; x.seconds += more * (x.each ? 2 : 1); }
+        else { x.text = x.text.replace(REPS, (_, a, mid, w) => `${n}${mid}${w.replace(/s$/, '')}${n === 1 ? '' : 's'}`); if (more > 0 && x.seconds) x.seconds += Math.ceil(more * 4 * (x.each ? 2 : 1) / 5) * 5; }      // time for the extra ones, so the rest stays as long
+      }
+    }
+    return { segs: out, knobs };
   }
 
   const convert = list => list.map((x, i) => ({ id: 'g' + (i + 1), block: 'Ten gentle minutes', kind: 'cool', seconds: x.t, move: x.m, text: x.d }));
@@ -234,13 +300,16 @@ export function createJoin({ plan, strength, engineMoves, store, coach = Coach }
   const testsIn = segs => [...new Set(segs.map(x => x.test).filter(Boolean))].map(id => plan.tests.list.find(x => x.id === id)).filter(Boolean);
   /** A session on a day still to come, done in full, with the weights as they stand on date. */
   function preview(s, date) {
-    const state = coachState(date), segs = copy(s.segments); tune(segs, state.tests[state.tests.length - 1]?.max ?? state.profile.pullMax); const weights = weigh(segs, state, date, false);
-    return { date, session: s, version: 'full', segments: segs, weights, effort: s.effort, minutes: Math.round(secondsOf(segs) / 60), tests: testsIn(segs) };
+    const state = coachState(date), raw = copy(s.segments); tune(raw, state.tests[state.tests.length - 1]?.max ?? state.profile.pullMax); const { segs, knobs } = shape(raw, s), weights = weigh(segs, state, date, false);
+    return { date, session: s, version: 'full', segments: segs, weights, knobs, effort: s.effort, minutes: Math.round(secondsOf(segs) / 60), tests: testsIn(segs) };
   }
 
   /** Everything the page needs for one day. segments is null when there is nothing to do at home. */
-  function day(date, { atMost = 'full' } = {}) {
-    const pos = weekOf(date), state = coachState(date), t = coach.today(state, date, { atMost });
+  function day(date, { atMost = 'full', extra = null } = {}) {
+    const pos = weekOf(date); let state = coachState(date);
+    /* extra: another of this week's sessions, done on a day he has already trained. It is asked for as if today were still to do */
+    const more = extra && sessionsOf(pos.week)[extra - 1]; if (more && more.type !== 'off') { const on = ((daysBetween(plan.start, date) % 7) + 7) % 7; state = coach.newState({ ...state, fixed: true, classes: {}, log: state.log.filter(e => e.date !== date), week: [...state.week.filter(x => x.day !== on && x.id !== coachId(more)), coachDay(more, on)] }); }
+    const t = coach.today(state, date, { atMost });
     const base = { date, pos, state, coach: t, version: t.version, why: t.why, notes: [...t.notes], classToday: t.classToday, session: null, segments: null, weights: [], effort: null, minutes: 0, tests: [] };
     if (pos.after) return { ...base, version: 'rest', why: `The ${weeks} weeks are done.`, over: true };
     const s = planned(state, date, t.session); if (!s) return base;
@@ -250,7 +319,7 @@ export function createJoin({ plan, strength, engineMoves, store, coach = Coach }
     const eases = t.trace.filter(r => r.hit && r.limit === 'eased');
     const planEasy = version === 'eased' && atMost !== 'eased' && s.easierWeek && eases.length > 0 && eases.every(r => r.id === 'easy-week');
     if (planEasy) why = 'This is the easier week, and the plan has already made it lighter, so do it as written.';
-    const slotDay = coach.weekday(date) + 1, late = s.strength && s.day < slotDay, gentle = t.readiness.poor.length >= 2 || state.checkins[date]?.flag === 'pain';
+    const slotDay = coach.weekday(date) + 1, late = s.strength && s.day < slotDay && !state.fixed, gentle = t.readiness.poor.length >= 2 || state.checkins[date]?.flag === 'pain';
     if (late && version === 'full' && !t.session.movedFrom) why = `${DAYS[s.day - 1]}'s session is still to do, so it comes first. ${why}`;
     let segs;
     if (version === 'min') segs = gentle ? convert(t.minimum) : copy(s.short);
@@ -262,12 +331,13 @@ export function createJoin({ plan, strength, engineMoves, store, coach = Coach }
     // Swings only once he has been shown, the machine he has picked, and no pull-up set at his limit.
     const best = t.pull?.max ?? state.tests[state.tests.length - 1]?.max ?? state.profile.pullMax;
     tune(segs, best);
+    let knobs = []; if (version === 'full' || planEasy) ({ segs, knobs } = shape(segs, s));
     const mayGoUp = t.mayGoUp && version === 'full', weights = weigh(segs, state, date, mayGoUp);
     const effort = version === 'full' || planEasy ? s.effort : Math.min(t.effort ?? s.effort, s.effort), minutes = Math.round(secondsOf(segs) / 60);
     const tests = testsIn(segs);
     const id = coachId(s), entry = coach.entryFor({ ...t, session: { ...t.session, id, kind: t.session.kind, hard: t.session.hard }, minutes, pull: null, loads: [], back: t.back || weights.some(w => w.from === 'coach') });
-    const about = { key: `w${s.week}d${s.day}`, name: s.name, date, version, planned: { minutes, effort }, weights: weights.map(({ key, move, load, from, planned: p }) => ({ key, move, load, from, planned: p })), base: entry };
-    return { ...base, session: s, version, planEasy, why, segments: segs, weights, effort, minutes, tests, about, alt: segs.find(x => x.alt) ? [segs.find(x => x.alt).move, ...segs.find(x => x.alt).alt] : null };
+    const about = { key: `w${s.week}d${s.day}`, name: s.name, date, version, planned: { minutes, effort }, weights: weights.map(({ key, move, load, from, planned: p }) => ({ key, move, load, from, planned: p })), knobs: knobs.map(({ kind, key, block, move, now, plan }) => ({ kind, key, block, move, now, plan })), base: entry };
+    return { ...base, session: s, version, planEasy, why, segments: segs, weights, knobs, effort, minutes, tests, about, alt: segs.find(x => x.alt) ? [segs.find(x => x.alt).move, ...segs.find(x => x.alt).alt] : null };
   }
 
   /* ---------- after the session ---------- */
@@ -292,7 +362,7 @@ export function createJoin({ plan, strength, engineMoves, store, coach = Coach }
     const pulls = rows.filter(r => r.move === 'pull'), base = about?.base || { date: about?.date, id: 'extra', version: 'full' };
     const entry = { ...base, minutes, effort, moves, ...(pulls.some(r => r.did) ? { pull: { target: sum(pulls.map(r => r.target)), reps: pulls.map(r => r.did).filter(Boolean) } } : {}) };
     if (result?.early && entry.kind === 'strength' && !Object.keys(moves).length && !entry.pull) { entry.id = 'extra'; entry.version = 'min'; }      // he never got to the lifting, so that day is still to do
-    return { effort, coach: entry, sets: rows.map(({ index, name: n, ...r }) => r), base: undefined, weights: undefined };
+    return { effort, coach: entry, sets: rows.map(({ index, name: n, ...r }) => r), base: undefined, weights: undefined, knobs: undefined, ...(about?.knobs ? { mine: about.knobs.filter(k => k.now !== k.plan).map(({ kind, block, move, now, plan }) => ({ kind, now, plan, ...(move ? { move } : { block }) })) } : {}) };
   }
   /** Call after logging. A weight the coach brought down is kept, so the next session starts from it. */
   function settle(about) { for (const w of about?.weights || []) if (w.from === 'coach') saveWeight(w.key, w.load); }
@@ -314,8 +384,8 @@ export function createJoin({ plan, strength, engineMoves, store, coach = Coach }
   /** A class he went to. It counts as the day's session. */
   function logClass(date, { minutes = 60, effort = null } = {}) {
     const t = coach.today(coachState(date), date), entry = { ...coach.entryFor(t), minutes, effort };
-    return store.addSession({ done: true, seconds: minutes * 60 }, { name: 'Class', effort, coach: entry });
+    return store.addSession({ done: true, seconds: minutes * 60 }, { name: 'BJJ class', effort, coach: entry });
   }
 
-  return { plan, problems, library, weeks, coachMoves, drawing, name, steps, weightKey, weighed, setWeight, saveWeight, savedLoad, coachState, unknown: date => coach.unknownMoves(coachState(date)), day, preview, week, rows, logExtra, settle, nextTime, logTest, saveCheckin, clearHold, checkin, logClass, daysBetween };
+  return { plan, problems, library, weeks, coachMoves, drawing, name, steps, weightKey, weighed, setWeight, saveWeight, savedLoad, coachState, unknown: date => coach.unknownMoves(coachState(date)), day, preview, week, swapDays, setBjj, planOrder, isOwn, setNumber, rows, logExtra, settle, nextTime, logTest, saveCheckin, clearHold, checkin, logClass, daysBetween };
 }

@@ -15,7 +15,7 @@ const calendarDay = d => ((daysBetween('2024-01-01', d) % 7) + 7) % 7;      // 1
 
 export function joinFrom({ files, store, now, began }) {
   const base = files.plan.start;
-  const firstDay = () => began || later(base, store.sessions({ done: true }).filter(e => e.day >= base && e.name !== 'Class').reduce((a, e) => !a || e.day < a ? e.day : a, null) || dayKey(now()));
+  const firstDay = () => began || later(base, store.sessions({ done: true }).filter(e => e.day >= base && e.coach?.id !== 'class').reduce((a, e) => !a || e.day < a ? e.day : a, null) || dayKey(now()));
   const plan = Object.defineProperties({ ...files.plan }, { start: { enumerable: true, get: firstDay }, end: { enumerable: true, get: () => addDays(plan.start, 83) } });
   const join = createJoin({ ...files, plan, store, coach: { ...Coach, newState: s => Coach.newState({ ...s, weekStart: calendarDay(s.start) }) } });
   /* The plan is written with Monday as its first day and Saturday as its big one. Its own words are put into his days. The coach's are already in them. */
@@ -37,7 +37,7 @@ export function joinFrom({ files, store, now, began }) {
       const d = join.day(date, options), mins = d.state.checkins[date]?.minutes, out = { ...d, why: d.why.replace(/^\w+'s session is still to do, so it comes first\./, mine), notes: d.notes.map(n => /is the hard one\.$/.test(n) ? mine(n) : n), session: said(d.session) };
       return d.segments ? timed({ ...out, segments: ready(d.segments, d.version === 'min' ? total(d.segments) : mins ? mins * 60 : Infinity) }) : out;
     },
-    /** A day still to come, as it stands now: x is one of join.week(date).days. null if there is nothing to do at home */
-    preview(x, date) { const d = x.session && x.status !== 'class' ? join.preview(x.session, date) : null; return d && timed({ ...d, date: x.date, session: said(d.session), segments: ready(d.segments) }); },
+    /** A day still to come, as it stands now: x is one of join.week(date).days. null if there is nothing to do at home. anyway: what the plan had under a day of BJJ */
+    preview(x, date, anyway = false) { const d = x.session && x.session.type !== 'off' && (x.status !== 'class' || anyway) ? join.preview(x.session, date) : null; return d && timed({ ...d, date: x.date, session: said(d.session), segments: ready(d.segments) }); },
   };
 }
