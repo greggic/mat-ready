@@ -340,11 +340,11 @@ export function cleanSkinWeights(mesh) {
       }
       return false;
     };
-    const kept = [], remap = new Map();
+    const kept = [], cut = [], remap = new Map();
     for (let t = 0; t + 2 < count; t += 3) {
       const a = at(t), b = at(t + 1), c = at(t + 2);
       remap.set(t, kept.length);
-      if (bridge(a, b) || bridge(b, c) || bridge(c, a)) { removedTriangles++; continue; }
+      if (bridge(a, b) || bridge(b, c) || bridge(c, a)) { removedTriangles++; cut.push(a, b, c); continue; }
       kept.push(a, b, c);
     }
     remap.set(count, kept.length);
@@ -357,12 +357,88 @@ export function cleanSkinWeights(mesh) {
       g.setIndex(kept);
       g.clearGroups();
       for (const gr of groups) g.addGroup(gr.start, gr.count, gr.materialIndex);
+      mendCuts(mesh, kept, cut);
     }
   }
   for (const [J, W] of sets) { J.needsUpdate = true; W.needsUpdate = true; }
   const report = { vertices: weights.count, cleaned, byGroup, removedTriangles, zeroBefore, zeroAfter };
   g.userData.skinClean = report;
   return report;
+}
+
+/* ---------- Close the holes left where a hand was cut free of a thigh ---------- */
+/** Each hole gets a curved patch: it follows the surface round its edge, bends with the same bones, and takes its colour from the skin there. */
+function mendCuts(mesh, kept, cut) {
+  const g = mesh.geometry, { position: P, normal: N, uv: UV, skinIndex: J, skinWeight: W } = g.attributes, src = [mesh.material].flat()[0];
+  if (!N || !J || !W) return;
+  const ids = new Map(), same = [], of = new Int32Array(P.count), v3 = (A, i) => [A.getX(i), A.getY(i), A.getZ(i)];      // points that sit in the same place are one point here
+  g.computeBoundingSphere();
+  const grain = 1e5 / g.boundingSphere.radius;
+  for (let i = 0; i < P.count; i++) { const key = v3(P, i).map(x => Math.round(x * grain)).join(); if (!ids.has(key)) { ids.set(key, same.length); same.push([]); } of[i] = ids.get(key); same[of[i]].push(i); }
+  const edges = (list, f) => { for (let t = 0; t < list.length; t += 3) for (let k = 0; k < 3; k++) { const a = of[list[t + k]], b = of[list[t + (k + 1) % 3]]; if (a !== b) f(a, b, a * same.length + b); } };
+  const has = new Set(), next = new Map();
+  edges(kept, (a, b, key) => has.add(key));
+  edges(cut, (a, b) => { if (has.has(b * same.length + a) && !has.has(a * same.length + b)) (next.get(a) || next.set(a, new Set()).get(a)).add(b); });      // the edge of the hole, going the way the patch goes round
+  const loops = [];
+  for (const start of next.keys()) while (next.get(start)?.size) {
+    const loop = [start];
+    for (let at = start; next.get(at)?.size;) { const [to] = next.get(at); next.get(at).delete(to); if (to === start) break; loop.push(to); at = to; }
+    if (loop.length > 2) loops.push(loop);
+  }
+  if (!loops.length) return;
+
+  // The way each point on the edge faces, without the triangles that went
+  const face = same.map(() => null), edge = new Set(loops.flat());
+  const facing = (a, b, c) => { const n = cross(sub(b, a), sub(c, a)); return n; };
+  for (let t = 0; t < kept.length; t += 3) { const tri = [0, 1, 2].map(k => of[kept[t + k]]); if (!tri.some(q => edge.has(q))) continue; const n = facing(...tri.map(q => v3(P, same[q][0]))); for (const q of tri) if (edge.has(q)) face[q] = add(face[q] || [0, 0, 0], n); }
+  const colour = skinReader(src, UV), pos = [], nor = [], col = [], si = [], sw = [], idx = [], RINGS = 5;
+  let rough = 0, seen = 0;
+  for (const loop of loops) {
+    const n = loop.length, at = loop.map(q => v3(P, same[q][0])), out = loop.map(q => nrm(face[q] || v3(N, same[q][0]))), mid = at.reduce((s, q) => add(s, q, 1 / n), [0, 0, 0]), base = pos.length / 3;
+    const tint = loop.map(q => colour(same[q])), plain = [0, 1, 2].map(k => tint.map(c => c[k]).sort((a, b) => a - b)[n >> 1]), even = tint.map(c => (Math.hypot(...c.map((x, k) => x - plain[k])) > 0.16 ? plain : c));      // a strap or a shadow on the edge is not skin
+    tint.forEach(c => { rough += c[3]; seen++; });
+    const put = (q, k) => {                                              // k: the edge point this is, or -1 inside the patch
+      const w = at.map((a, i) => (k < 0 ? 1 / (1e-9 + len(sub(q, a)) ** 2) : +(i === k))), all = w.reduce((a, b) => a + b), mix3 = list => list.reduce((s, c, i) => add(s, c, w[i] / all), [0, 0, 0]);
+      const bulge = at.reduce((s, a, i) => add(s, out[i], dot(sub(a, q), out[i]) * 0.5 * w[i] / all), [0, 0, 0]), bones = new Map();
+      loop.forEach((o, i) => { for (let b = 0; b < 4; b++) { const j = J.getComponent(same[o][0], b), x = W.getComponent(same[o][0], b) * w[i] / all; if (x > 0) bones.set(j, (bones.get(j) || 0) + x); } });
+      const four = [...bones].sort((a, b) => b[1] - a[1]).slice(0, 4), held = four.reduce((s, b) => s + b[1], 0) || 1;
+      pos.push(...(k < 0 ? add(q, bulge) : q)); col.push(...mix3(even)); nor.push(0, 0, 0);
+      for (let b = 0; b < 4; b++) { si.push(four[b]?.[0] || 0); sw.push((four[b]?.[1] || 0) / held); }
+    };
+    for (let r = 0; r < RINGS; r++) for (let i = 0; i < n; i++) put(lerp(at[i], mid, r / RINGS), r ? -1 : i);
+    put(mid, -1);
+    for (let r = 0; r < RINGS; r++) for (let i = 0; i < n; i++) { const a = base + r * n + i, b = base + r * n + (i + 1) % n; if (r === RINGS - 1) idx.push(a, b, base + RINGS * n); else idx.push(a, b, b + n, a, b + n, a + n); }
+    // Both sides of the join share one way of facing, so no line shows along it
+    const pt = i => pos.slice(i * 3, i * 3 + 3), add3 = (i, q) => q.forEach((x, k) => { nor[i * 3 + k] += x; });
+    for (let t = idx.length - 3 * n * (2 * RINGS - 1); t < idx.length; t += 3) { const tri = idx.slice(t, t + 3), f = facing(...tri.map(pt)); tri.forEach(i => add3(i, f)); }
+    loop.forEach((q, i) => { add3(base + i, face[q] || [0, 0, 0]); const f = nrm(nor.slice((base + i) * 3, (base + i) * 3 + 3)); for (const o of same[q]) N.setXYZ(o, ...f); });
+    for (let i = base; i < pos.length / 3; i++) { const f = nrm(nor.slice(i * 3, i * 3 + 3)); f.forEach((x, k) => { nor[i * 3 + k] = x; }); }
+  }
+  N.needsUpdate = true;
+  const patch = new THREE.BufferGeometry(), set = (name, list, size) => patch.setAttribute(name, new THREE.Float32BufferAttribute(list, size));
+  set('position', pos, 3); set('normal', nor, 3); set('color', col, 3); set('skinWeight', sw, 4); patch.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4)); patch.setIndex(idx);
+  const mend = new THREE.SkinnedMesh(patch, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: rough / seen, metalness: 0, side: THREE.DoubleSide }));
+  mend.name = 'Mend';
+  mend.position.copy(mesh.position); mend.quaternion.copy(mesh.quaternion); mend.scale.copy(mesh.scale);
+  mesh.parent.add(mend);
+  mend.updateMatrixWorld(true);
+  mend.bind(mesh.skeleton, mesh.bindMatrix);
+}
+/** Reads the colour, and how rough it is, of the model's own picture at a point */
+function skinReader(mat, UV) {
+  const c = document.createElement('canvas'), x = c.getContext('2d', { willReadFrequently: true }), tint = mat.color || new THREE.Color(1, 1, 1), q = new THREE.Color();
+  c.width = c.height = 1;
+  const look = (tex, i) => {
+    if (!tex?.image || !UV) return null;
+    const { width: w, height: h } = tex.image, u = UV.getX(i) - Math.floor(UV.getX(i)), v = UV.getY(i) - Math.floor(UV.getY(i)), s = Math.max(2, w / 256);
+    x.drawImage(tex.image, clamp(u * w - s / 2, 0, w - s), clamp((tex.flipY ? 1 - v : v) * h - s / 2, 0, h - s), s, s, 0, 0, 1, 1);
+    return x.getImageData(0, 0, 1, 1).data;
+  };
+  return list => {
+    const sum = [0, 0, 0, 0];
+    for (const i of list) { const a = look(mat.map, i), b = look(mat.roughnessMap, i); if (a) q.setRGB(a[0] / 255, a[1] / 255, a[2] / 255, THREE.SRGBColorSpace); else q.set(0xffffff); q.multiply(tint); [q.r, q.g, q.b, (b ? b[1] / 255 : 1) * (mat.roughness ?? 1)].forEach((e, k) => { sum[k] += e / list.length; }); }
+    return sum;
+  };
 }
 
 /* ---------- Build clean 3D kettlebell & dumbbell geometries ---------- */
