@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex">
+<!-- Nothing may be fetched or sent from this page. The browser itself holds it to that. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Heart rate test</title>
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;min-height:100vh;background:#120e0d;color:#fff4e2;font:500 17px/1.45 "Avenir Next",system-ui,sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:480px;margin:0 auto;padding:calc(env(safe-area-inset-top,0px) + 20px) 20px calc(env(safe-area-inset-bottom,0px) + 28px)}
+h1{font:900 34px/1 "Avenir Next Condensed","Arial Narrow",Impact,system-ui;text-transform:uppercase;margin:0 0 6px}
+h2{font-size:19px;line-height:1.2;margin:26px 0 8px}p{margin:0 0 10px}ol{margin:0 0 18px;padding-left:24px}li{margin:0 0 8px}
+.soft{color:#cfc1b0}
+button{font-family:inherit;font-size:18px;font-weight:700;line-height:1.2;color:inherit;width:100%;min-height:56px;padding:10px 16px;border:0;border-radius:2px;background:#2c231e;margin:0 0 10px;cursor:pointer;touch-action:manipulation}
+button.main{background:#fb7f17;color:#140d0a;font-size:22px;min-height:68px}button:disabled{opacity:.5}:focus-visible{outline:3px solid #fff4e2;outline-offset:2px}
+.big{display:flex;align-items:baseline;gap:12px;margin:14px 0 0}.big b{font:900 128px/.9 "Avenir Next Condensed","Arial Narrow",Impact,system-ui;font-variant-numeric:tabular-nums}
+svg{display:block;width:100%;height:110px;margin:12px 0;background:#1d1614}polyline{fill:none;stroke:#fb7f17;stroke-width:3;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.box{padding:14px;background:#2c231e;margin:0 0 14px}.box p:last-child{margin:0}.good{background:#1d4a2c}.bad{background:#6b1d14}
+</style></head>
+<body><main>
+<h1>Heart rate test</h1>
+<p class="soft">Does your Fitbit’s live heart rate reach this screen? Nothing is saved or sent.</p>
+<div id="no" class="box bad" hidden><p><b>This browser can’t use Bluetooth.</b></p><p>On an iPhone, open this page in Bluefy. On a Mac, use Chrome.</p><button id="address">Copy this page’s address</button></div>
+<div id="say" class="box" role="status" hidden></div>
+<section id="live" hidden><div class="big"><b id="bpm">--</b><span>beats a minute</span></div><svg viewBox="0 0 120 100" preserveAspectRatio="none" role="img" aria-label="The last two minutes"><polyline id="line"/></svg><p id="count" class="soft"></p></section>
+<section id="how"><ol>
+<li>Wear your Fitbit. Open the <b>Google Health</b> app and tap <b>Connections</b> at the top left, then your Fitbit.</li>
+<li>Tap <b>Share heart rate</b>, then <b>Get started</b>.</li>
+<li>Come straight back here and tap <b>Connect</b>. Pick your Fitbit from the list.</li>
+<li>Once a number shows, march on the spot for a minute. It should climb.</li></ol></section>
+<button id="go" class="main">Connect</button>
+<button id="all">My Fitbit isn’t in the list</button>
+<button id="stop" hidden>Stop</button>
+<button id="copy" hidden>Copy the result</button>
+</main>
+<script>
+/* One job: show a Bluetooth heart rate, and say plainly whether it works. Keeps nothing, fetches nothing. */
+const $ = id => document.getElementById(id), now = () => window.pretendNow ?? Date.now();
+let device = null, sensor = null, reads = [], started = 0, state = 'idle', trail = [], attempt = 0, wake = null, ticker = null;
+const note = words => { trail.push(words); }, show = (id, yes) => { $(id).hidden = !yes; };
+function say(words, kind = '') { const el = $('say'); el.className = 'box ' + kind; el.replaceChildren(...[].concat(words).map(t => { const p = document.createElement('p'); p.textContent = t; return p; })); el.hidden = !words.length; }
+
+/** One reading, as the Bluetooth heart rate standard lays it out: a byte of flags, then the rate in one byte or two. null if it is not one. */
+function rate(v) { if (!v || v.byteLength < 2) return null; const wide = v.getUint8(0) & 1; if (wide && v.byteLength < 3) return null; return { bpm: wide ? v.getUint16(1, true) : v.getUint8(1), off: (v.getUint8(0) & 6) === 4 }; }
+
+/** What the last minute and a half of readings amount to, so one early dropout is not held against it for ever. */
+function verdict() {
+  const all = reads.filter(r => r.bpm), good = all.filter(r => now() - r.t <= 90000); if (!good.length) return all.length ? 'patchy' : 'none';
+  const gaps = good.slice(1).map((r, i) => r.t - good[i].t), long = Math.max(0, ...gaps, now() - good.at(-1).t), span = good.at(-1).t - good[0].t, kinds = new Set(good.map(r => r.bpm)).size;
+  return long > 15000 ? 'patchy' : span < 45000 ? 'early' : kinds < 2 ? 'stuck' : 'works';
+}
+const WORDS = { works: ['It works.', 'Your live heart rate reaches this device, and it changes. Tap Copy the result and paste it in the chat.'], stuck: ['The number arrives but never changes.', 'March on the spot for a minute. If it still doesn’t move, copy the result.'], patchy: ['It connects, but the readings come and go.', 'Keep this page open with your Fitbit close by. If it goes on, copy the result.'] };
+
+function look() { const can = !!navigator.bluetooth; show('no', !can); show('go', can && state !== 'on' && state !== 'busy'); show('all', can && state !== 'on' && state !== 'busy'); show('how', state === 'idle'); show('live', reads.length > 0 || state === 'on'); show('stop', state === 'on' || state === 'busy'); show('copy', trail.length > 0 && state !== 'busy'); }
+function draw() {
+  const good = reads.filter(r => r.bpm), last = reads.at(-1), t = now(), quiet = state === 'on' ? t - (last?.t ?? started) : 0;
+  $('bpm').textContent = state === 'on' && last?.bpm && quiet < 10000 ? last.bpm : '--';
+  const near = good.filter(r => t - r.t <= 120000), lo = Math.min(...near.map(r => r.bpm)) - 5, hi = Math.max(...near.map(r => r.bpm)) + 5;
+  $('line').setAttribute('points', near.map(r => `${(120 - (t - r.t) / 1000).toFixed(1)},${(100 - (r.bpm - lo) / (hi - lo) * 100).toFixed(1)}`).join(' '));
+  $('count').textContent = good.length ? `${good.length} readings. The last one was ${Math.max(0, Math.round((t - good.at(-1).t) / 1000))} seconds ago.` : '';
+  if (state !== 'on') return;
+  const v = verdict();
+  if (last && !last.bpm) say(['Connected, but your Fitbit can’t feel a pulse. Tighten the strap a little.']);
+  else if (v === 'none') say(quiet > 20000 ? ['Connected, but no heart rate has arrived in 20 seconds.', 'Turn Share heart rate off and on in Google Health, then try again.'] : ['Connected. Waiting for the first heartbeat.'], quiet > 20000 ? 'bad' : '');
+  else if (v === 'early') say(['Your heart rate is arriving. March on the spot for a minute.']);
+  else say(WORDS[v], v === 'works' ? 'good' : 'bad');
+}
+const inTime = (p, seconds, what) => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(Object.assign(new Error(what + ' took too long'), { name: 'TooLong' })), seconds * 1000); })]).finally(() => clearTimeout(t)); };
+const WHY = { NotFoundError: ['Nothing was picked.', 'If your Fitbit wasn’t there, check that Share heart rate is on, then tap “My Fitbit isn’t in the list”.'], SecurityError: ['Bluetooth isn’t allowed here.', 'Allow Bluetooth for this browser in your device’s settings, then try again.'], NotAllowedError: ['Bluetooth isn’t allowed here.', 'Allow Bluetooth for this browser in your device’s settings, then try again.'], TooLong: ['It stopped answering.', 'Keep your Fitbit close, turn Share heart rate off and on, and try again.'], NetworkError: ['It would not connect.', 'Turn Share heart rate off and on in Google Health, then try again.'], NoHeart: ['That one doesn’t share heart rate.', 'If it was your Fitbit, Share heart rate is probably off. Turn it on and try again.'] };
+
+async function connect(everything = false) {
+  if (!navigator.bluetooth || state === 'busy' || state === 'on') return;
+  drop(); const mine = ++attempt; reads = []; trail = []; state = 'busy'; let step = 'choosing'; note(everything ? 'Looked for every device' : 'Looked for heart rate devices'); say(['Looking for your Fitbit.']); look();
+  try {
+    const found = await navigator.bluetooth.requestDevice(everything ? { acceptAllDevices: true, optionalServices: ['heart_rate'] } : { filters: [{ services: ['heart_rate'] }] });
+    if (mine !== attempt) return; device = found; note('One was picked'); step = 'connecting'; say(['Connecting.']);
+    device.addEventListener('gattserverdisconnected', lost);
+    const server = await inTime(device.gatt.connect(), 25, 'Connecting'); if (mine !== attempt) return found.gatt.disconnect(); note('Connected'); step = 'finding heart rate';
+    let service; try { service = await inTime(server.getPrimaryService('heart_rate'), 15, 'Finding heart rate'); } catch (e) { throw e.name === 'TooLong' || e.name === 'NetworkError' ? e : Object.assign(new Error(e.message), { name: 'NoHeart' }); }
+    if (mine !== attempt) return; const s = await inTime(service.getCharacteristic('heart_rate_measurement'), 15, 'Finding heart rate'); if (mine !== attempt) return;
+    note('It has heart rate'); step = 'starting'; sensor = s; s.addEventListener('characteristicvaluechanged', heard); await inTime(s.startNotifications(), 15, 'Starting'); if (mine !== attempt) return;
+    state = 'on'; started = now(); note('Listening'); ticker = setInterval(draw, 1000); try { wake = await navigator.wakeLock?.request('screen'); } catch { /* the screen may dim */ }
+    look(); draw();
+  } catch (e) { if (mine !== attempt) return; note(`Stopped while ${step}: ${e.name}`); drop(); state = 'off'; say(WHY[e.name] || ['Something went wrong.', 'Tap Copy the result and paste it in the chat.'], 'bad'); look(); }
+}
+function heard(e) { const r = rate(e.target.value); if (!r) return; reads.push({ t: now(), bpm: r.off ? 0 : r.bpm }); if (reads.length === 1) note('First reading arrived'); if (state === 'on') draw(); }
+function drop() { clearInterval(ticker); try { wake?.release(); } catch { /* gone already */ } wake = null; sensor?.removeEventListener('characteristicvaluechanged', heard); sensor = null; if (device) { device.removeEventListener('gattserverdisconnected', lost); try { device.gatt.disconnect(); } catch { /* gone already */ } } device = null; }
+function lost() { attempt++; note('The connection dropped'); drop(); state = 'off'; say(['The connection dropped.', 'Keep your Fitbit close and tap Connect to try again.'], 'bad'); look(); draw(); }
+function stop() { attempt++; const v = verdict(); note('Stopped by hand'); drop(); state = 'off'; say(v === 'works' ? WORDS.works : ['Stopped.'], v === 'works' ? 'good' : ''); look(); draw(); }
+
+/** For the chat: what happened, and never a heart rate or a device's name. */
+function result() {
+  const good = reads.filter(r => r.bpm), span = good.length > 1 ? Math.round((good.at(-1).t - good[0].t) / 1000) : 0, gap = Math.round(Math.max(0, ...good.slice(1).map((r, i) => r.t - good[i].t)) / 1000), ua = navigator.userAgent;
+  return ['Heart rate test', `On: ${/iPhone/.test(ua) ? 'iPhone' : /Mac/.test(ua) ? 'Mac' : 'something else'}`, `Steps: ${trail.join(' > ')}`, `Readings: ${good.length} over ${span} seconds, longest wait ${gap} seconds`, `Changed: ${new Set(good.map(r => r.bpm)).size > 1 ? 'yes' : 'no'}`].join('\n');
+}
+async function copy(words, button) { const was = button.dataset.was ||= button.textContent; try { await navigator.clipboard.writeText(words); button.textContent = 'Copied'; } catch { say(words.split('\n')); button.textContent = 'Could not copy. It is written above'; } setTimeout(() => { button.textContent = was; }, 2500); }
+$('go').onclick = () => connect(); $('all').onclick = () => connect(true); $('stop').onclick = stop; $('copy').onclick = e => copy(result(), e.currentTarget); $('address').onclick = e => copy(location.href.split(/[?#]/)[0], e.currentTarget);
+look();
+</script></body></html>
